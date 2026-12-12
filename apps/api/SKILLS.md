@@ -90,6 +90,7 @@ const event = await api<Campaign>('/campaigns', token, { method: 'POST', body: f
 | Brand: withdraw an offer | `POST /offers/{id}/withdraw` while it is `PENDING` → status `WITHDRAWN`; frees its money and pays waiting videos. Show a label for `WITHDRAWN` wherever offer statuses are listed |
 | Brand: top up | `POST /campaigns/{id}/top-up {amountEur, addVideos?}` → updated `Campaign`. Without `addVideos` it adds as many videos as the amount pays for at the event's price. Videos waiting for budget get paid right away |
 | Brand: change / close | `PATCH /campaigns/{id} {maxVideos?, payoutPerVideoEur?, endsAt?}` (a new price is for videos sent from now on); `POST /campaigns/{id}/close` refunds the rest after a last views check, or `409 AUDIT_IN_PROGRESS` while a video is being checked (retry shortly) |
+| Brand: delete an event | `DELETE /campaigns/{id}` → `{id, deleted: true}`, only before any video is sent or offer accepted. On `409 EVENT_HAS_ACTIVITY` offer **Close event** instead |
 | Brand: clips | `POST /campaigns/{id}/footage` (multipart, field `video`, `.mp4`) → `Footage` (an event can have several recordings; list them with `GET /campaigns/{id}/footage`); `POST /footage/{footageId}/clips {mode: 'HIGHLIGHTS' or 'SPONSOR'}` → `EventClip[]` (can take a while; show progress); `GET /campaigns/{id}/clips`; edit hook or trim with `PATCH /clips/{id} {hookText?, startSec?, endSec?}` (7–15 s) |
 | Influencer: events | `GET /campaigns` (open events only) |
 | Influencer: offers inbox | `GET /offers`; `POST /offers/{id}/accept` or `POST /offers/{id}/decline` |

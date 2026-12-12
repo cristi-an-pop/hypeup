@@ -18,7 +18,7 @@
 | Git User | Lane | Branch | Task | Updated |
 | :--- | :--- | :--- | :--- | :--- |
 | @Cristian Andrei Pop | SWE 3 — AI Auditor & Clip Studio | `main` | [2026-12-12 15:39] [@Cristian Andrei Pop] Ready for full-stack E2E rehearsal (`scripts/dev.sh`); optionally test 1 spoken Romanian clip (`TRANSCRIPT_TARGETED`) + C7 if time allows | 2026-12-12 15:39 |
-| @david | SWE 2 — Backend API | `main` | [2026-12-12 15:58] [@david] Withdraw for pending offers (`POST /offers/{id}/withdraw`, status `WITHDRAWN`); 77 api tests. **Dorian, blocks `next build`:** `npm run check` now fails in `brand-event.tsx:125` because the `OFFER` labels have no `WITHDRAWN` entry; add `WITHDRAWN: ["muted", "Withdrawn"]` and show "Send offer" again for withdrawn offers (line 126). `next dev` still runs | 2026-12-12 15:58 |
+| @david | SWE 2 — Backend API | `main` | [2026-12-12 16:41] [@david] `DELETE /campaigns/{id}` added (only events without videos or accepted offers; else `409 EVENT_HAS_ACTIVITY` → close instead); 81 api tests. Dorian: a **Delete event** button on the brand's event page, with Close as the fallback on 409 | 2026-12-12 16:41 |
 | @dorianpop1512@gmail.com | SWE 1 — Web | `main` | [2026-12-12 15:55] [@dorianpop1512@gmail.com] W1–W8 built in `apps/web`, tested offline and against the real api. L2 done: **Connect a live** in the Clips tab (TikTok link or camera test, Highlights, Sponsor and a Romanian phrase). Brand can withdraw a pending offer and approve or reject `NEEDS_REVIEW` videos. New event form: add/remove rules, logo size preview. Also changed on request: hooks and sound recognition in `services/ai-worker` (see `apps/web/INTEGRATION.md`). Next: own phone live (L1, L3), stage rehearsal (W9) | 2026-12-12 15:55 |
 
 ## Blocked / Needs Sync
