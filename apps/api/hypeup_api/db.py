@@ -98,6 +98,10 @@ CREATE TABLE IF NOT EXISTS footage (
   duration_sec REAL NOT NULL,
   uploaded_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS metric_reads (
+  post_url TEXT PRIMARY KEY,           -- how many times the cached metrics of a post were read (demo growth)
+  reads INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS clips (
   id TEXT PRIMARY KEY,
   campaign_id TEXT NOT NULL REFERENCES campaigns(id),

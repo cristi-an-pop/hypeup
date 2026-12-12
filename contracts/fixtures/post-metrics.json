@@ -1,0 +1,62 @@
+[
+  {
+    "postUrl": "https://www.tiktok.com/@andrei.vibes/video/7400000000000000001",
+    "platform": "TIKTOK",
+    "snapshots": [
+      {
+        "views": 1200,
+        "likes": 96,
+        "comments": 8,
+        "durationSec": 24
+      },
+      {
+        "views": 6400,
+        "likes": 540,
+        "comments": 31,
+        "durationSec": 24
+      },
+      {
+        "views": 12800,
+        "likes": 1100,
+        "comments": 64,
+        "durationSec": 24
+      }
+    ]
+  },
+  {
+    "postUrl": "https://www.instagram.com/reel/SUNWAVE01/",
+    "platform": "INSTAGRAM",
+    "snapshots": [
+      {
+        "views": 800,
+        "likes": -1,
+        "comments": 12,
+        "durationSec": 18
+      },
+      {
+        "views": 7000,
+        "likes": -1,
+        "comments": 90,
+        "durationSec": 18
+      }
+    ]
+  },
+  {
+    "postUrl": "https://www.tiktok.com/@maria.eats/video/7400000000000000003",
+    "platform": "TIKTOK",
+    "snapshots": [
+      {
+        "views": 900,
+        "likes": 70,
+        "comments": 5,
+        "durationSec": 20
+      },
+      {
+        "views": 1500,
+        "likes": 110,
+        "comments": 9,
+        "durationSec": 20
+      }
+    ]
+  }
+]

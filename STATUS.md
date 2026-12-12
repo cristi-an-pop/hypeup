@@ -18,7 +18,7 @@
 | Git User | Lane | Branch | Task | Updated |
 | :--- | :--- | :--- | :--- | :--- |
 | @Cristian Andrei Pop | All Pillars (SWE 1 / 2 / 3) | `main` | Pillar I aligned; ready to lock 12h closed-loop API spec & scaffold web/api/ai-worker | 2026-12-12 10:37 |
-| @david | SWE 2 — Backend API | `main` | [2026-12-12 13:49] [@david] M2 done: offers + budget warning, top-up, tag/influencer suggestions, footage + clips (worker `/clips`, `/render-clip`, offline rehearsal clips), `scripts/dev.sh`; 39 tests pass. Cristian: worker should provide `run.sh` and write clips under `uploads/`. Next: M3 (views re-check, README for judges) | 2026-12-12 13:49 |
+| @david | SWE 2 — Backend API | `main` | [2026-12-12 13:54] [@david] M3 done: views re-check (cached numbers, deadline, fraud floor), root README; 46 api tests pass. All backend tasks for tonight are in (A1–A11 except the Apify scraper). Next: help the web and worker lanes connect to the api | 2026-12-12 13:54 |
 
 ## Blocked / Needs Sync
 | Git User | Blocker | Needs From | Updated |

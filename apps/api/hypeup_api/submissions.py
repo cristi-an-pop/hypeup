@@ -9,9 +9,9 @@ from pydantic import AnyHttpUrl, BaseModel, Field, ValidationError
 
 from contracts.schemas import AuditScorecard, SocialPlatform, Submission, User
 
-from . import clock, uploads
+from . import clock, payouts, uploads
 from .audit import run_audit
-from .auth import current_user, get_store, influencer_user
+from .auth import brand_user, current_user, get_store, influencer_user
 from .errors import ApiError, forbidden, not_found
 from .store import Store, new_id
 
@@ -79,7 +79,18 @@ def submit_video(request: Request, background: BackgroundTasks, video: UploadFil
 
 @router.get("/submissions/{submission_id}", response_model=Submission, response_model_exclude_none=True)
 def get_submission(submission_id: str, user: User = Depends(current_user), store: Store = Depends(get_store)) -> Submission:
+    store.close_expired()  # also runs final views checks whose deadline passed
     return visible_submission(store, submission_id, user)
+
+
+@router.post("/submissions/{submission_id}/recheck-metrics", response_model=Submission, response_model_exclude_none=True)
+def recheck_metrics(submission_id: str, request: Request, user: User = Depends(brand_user),
+                    store: Store = Depends(get_store)) -> Submission:
+    """Demo button "Re-check views": reads the post's numbers again (cached in the demo) and pays if they now pass."""
+    sub = visible_submission(store, submission_id, user)
+    if sub.status != "AWAITING_METRICS":
+        raise ApiError(409, "NOT_WAITING", f"Only submissions waiting for views can be re-checked (this one is {sub.status})")
+    return payouts.recheck(store, request.app.state.settings, submission_id)
 
 
 @router.get("/submissions/{submission_id}/scorecard", response_model=AuditScorecard)

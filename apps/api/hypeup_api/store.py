@@ -21,6 +21,7 @@ def new_id(prefix: str) -> str:
 class Store:
     def __init__(self, path: Path):
         self.path = path
+        self.sweepers: list = []  # run before events close (e.g. final views checks); set by the app
         db.init(path)
 
     @contextmanager
@@ -118,6 +119,8 @@ class Store:
 
     def close_expired(self) -> None:
         """Events past endsAt close on the next request (no scheduler in the hackathon build)."""
+        for sweep in self.sweepers:
+            sweep()
         with self.conn() as c:
             due = [r["id"] for r in c.execute("SELECT id FROM campaigns WHERE status = 'OPEN' AND ends_at <= ?",
                                               (clock.iso(clock.now()),))]
@@ -255,7 +258,7 @@ class Store:
 
     def reset(self) -> None:
         with self.conn() as c, db.transaction(c):
-            for table in ("clips", "footage", "ledger_entries", "scorecards", "submissions", "offers",
+            for table in ("metric_reads", "clips", "footage", "ledger_entries", "scorecards", "submissions", "offers",
                           "campaigns", "influencers", "users"):
                 c.execute(f"DELETE FROM {table}")
 

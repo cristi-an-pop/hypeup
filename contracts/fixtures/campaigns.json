@@ -38,7 +38,8 @@
       "requiredHashtags": [
         "#VOLT",
         "#Sunwave"
-      ]
+      ],
+      "minViews": 5000
     },
     "createdAt": "2026-12-12T09:00:00Z",
     "endsAt": "2026-12-20T22:00:00Z"

@@ -16,10 +16,11 @@ import time
 import httpx
 
 from contracts.schemas import (AuditScorecard, AuditedFrame, Campaign, CampaignRules, LogoDetection, PostMetrics,
-                               RuleCheckResult, Submission, decide_status)
+                               RuleCheckResult, Submission, decide_status, emv_eur)
 
 from . import clock
 from .config import Settings
+from .metrics import fetch, metrics_rule
 from .payouts import settle
 from .store import Store
 
@@ -33,18 +34,16 @@ def _rule(key: str, label: str, result: str, evidence: str) -> RuleCheckResult:
     return RuleCheckResult(ruleKey=key, label=label, result=result, evidence=evidence)
 
 
-def offline_scorecard(sub: Submission, campaign: Campaign, influencer_handle: str, started: float) -> AuditScorecard:
+def offline_scorecard(sub: Submission, campaign: Campaign, influencer_handle: str, started: float,
+                      metrics: PostMetrics | None = None) -> AuditScorecard:
     rules: CampaignRules = campaign.rules
     caption = sub.caption
     low = caption.lower()
     brand = rules.targetBrandName
     checks = []
 
-    if rules.minViews is None and rules.minEngagementRatio is None:
-        checks.append(_rule("metrics_views", "Minimum Views & Anti-Fraud Ratio", "SKIPPED", "Not required by the brand"))
-    else:
-        checks.append(_rule("metrics_views", "Minimum Views & Anti-Fraud Ratio", "SKIPPED",
-                            "No public post metrics yet" if not sub.postUrl else f"Post metrics not fetched ({OFFLINE})"))
+    views_rule, metrics = metrics_rule(rules, metrics, sub.postUrl)
+    checks.append(views_rule)
     if rules.requiredSpokenPhrase:
         checks.append(_rule("spoken_phrase", "Required Spoken Phrase", "PASSED",
                             f"Said '{rules.requiredSpokenPhrase}' at 00:03.8 ({OFFLINE})"))
@@ -89,15 +88,20 @@ def offline_scorecard(sub: Submission, campaign: Campaign, influencer_handle: st
         submissionId=sub.id, campaignId=sub.campaignId, influencerId=sub.influencerId, influencerHandle=influencer_handle,
         platform=sub.platform, videoUrl=sub.videoUrl, caption=caption, status=decide_status([c.result for c in checks]),
         pipelineMode="TRANSCRIPT_TARGETED",
-        metrics=PostMetrics(views=None, likes=None, comments=None, durationSec=0, engagementRatio=None, fraudSuspected=False),
+        metrics=metrics or PostMetrics(views=None, likes=None, comments=None, durationSec=0, engagementRatio=None,
+                                       fraudSuspected=False),
         transcript=f"({OFFLINE}) Suntem la eveniment cu {brand}!", sentiment="POSITIVE", ruleChecks=checks,
-        auditedFrames=frames, avgLogoAreaPct=9.4 if frames else 0, emvEur=0, payoutGrossEur=0, feeEur=0,
+        auditedFrames=frames, avgLogoAreaPct=9.4 if frames else 0,
+        emvEur=emv_eur(sub.platform, metrics.views, metrics.likes, metrics.comments) if metrics else 0, payoutGrossEur=0, feeEur=0,
         payoutReleasedEur=0, auditCostUsd=0, latencyMs=int((time.monotonic() - started) * 1000), auditedAt=clock.now())
 
 
-def _worker_scorecard(settings: Settings, sub: Submission, campaign: Campaign, video_path: str) -> AuditScorecard:
+def _worker_scorecard(settings: Settings, sub: Submission, campaign: Campaign, video_path: str,
+                      metrics: PostMetrics | None) -> AuditScorecard:
     body = {"submission": sub.model_dump(mode="json", exclude_none=True),
             "rules": campaign.rules.model_dump(mode="json", exclude_none=True), "videoPath": video_path}
+    if metrics is not None:
+        body["metrics"] = metrics.model_dump(mode="json", exclude_none=True)
     response = httpx.post(f"{settings.ai_worker_url.rstrip('/')}/audit", json=body, timeout=settings.audit_timeout_sec)
     response.raise_for_status()
     card = AuditScorecard.model_validate(response.json())
@@ -114,13 +118,14 @@ def run_audit(store: Store, settings: Settings, submission_id: str, video_path: 
     handle = store.get_influencer(sub.influencerId).handle
     store.set_submission_status(submission_id, "AUDITING")
     try:
+        metrics = fetch(store, settings, sub.postUrl)
         card = None
         if settings.worker_mode == "worker":
             try:
-                card = _worker_scorecard(settings, sub, campaign, video_path)
+                card = _worker_scorecard(settings, sub, campaign, video_path, metrics)
             except Exception as error:  # unreachable worker, timeout, bad answer: keep the demo going
                 log.warning("ai-worker audit failed for %s, using the offline check: %s", submission_id, error)
-        settle(store, settings, card or offline_scorecard(sub, campaign, handle, started))
+        settle(store, settings, card or offline_scorecard(sub, campaign, handle, started, metrics))
     except Exception:
         log.exception("audit of %s failed; a person needs to look at it", submission_id)
         store.set_submission_status(submission_id, "NEEDS_REVIEW")

@@ -42,6 +42,8 @@ class Settings:
     audit_timeout_sec: float = field(default_factory=lambda: float(env("AUDIT_TIMEOUT_SEC", "180")))
     clips_timeout_sec: float = field(default_factory=lambda: float(env("CLIPS_TIMEOUT_SEC", "300")))
     platform_fee_pct: Decimal = field(default_factory=lambda: Decimal(env("PLATFORM_FEE_PCT", "10")))
+    # cache: cached demo numbers (contracts/fixtures/post-metrics.json). Scraping real posts is not built yet.
+    metrics_source: str = field(default_factory=lambda: env("METRICS_SOURCE", "cache"))
     metrics_recheck_max_days: int = field(default_factory=lambda: int(env("METRICS_RECHECK_MAX_DAYS", "5")))
     metrics_recheck_interval_hours: int = field(default_factory=lambda: int(env("METRICS_RECHECK_INTERVAL_HOURS", "24")))
     # Signs demo login tokens. The default is fine for a local demo; set API_TOKEN_SECRET anywhere shared.

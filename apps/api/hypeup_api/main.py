@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from contracts.schemas import TAGS, Campaign, Influencer, User
 
-from . import clips, events, offers, submissions, suggestions
+from . import clips, events, offers, payouts, submissions, suggestions
 from .auth import current_user, get_store, make_token
 from .config import Settings
 from .errors import ApiError, install, not_found
@@ -36,6 +36,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     store = Store(settings.database_path)
     seed(store)
+    store.sweepers.append(lambda: payouts.expire_waiting(store, settings))
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
 
     app = FastAPI(title="HYPEUP api", version="0.1.0")

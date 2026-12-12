@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from contracts.schemas import AuditScorecard, Submission
+from contracts.schemas import AuditScorecard, CampaignRules, Submission, decide_status, emv_eur
 
 from . import clock, db
 from .config import Settings
@@ -141,3 +141,50 @@ def pay_waiting(store: Store, settings: Settings, campaign_id: str) -> int:
         except sqlite3.IntegrityError:
             continue  # already paid by a concurrent call
     return paid
+
+
+def recheck(store: Store, settings: Settings, submission_id: str, final: bool = False) -> Submission:
+    """Views re-check for an AWAITING_METRICS submission: reads the post again, then VERIFIED and paid if views reached
+    minViews, REJECTED if the deadline passed (or `final`), otherwise still waiting."""
+    from .metrics import fetch, metrics_rule  # metrics imports store; keep this module importable on its own
+
+    sub = store.get_submission(submission_id)
+    if sub is None or sub.status != "AWAITING_METRICS":
+        return sub
+    metrics = fetch(store, settings, sub.postUrl)
+    try:
+        with store.conn() as c, db.transaction(c):
+            row = c.execute("SELECT * FROM submissions WHERE id = ? AND status = 'AWAITING_METRICS'", (submission_id,)).fetchone()
+            if row is None:
+                return store._submission(c.execute("SELECT * FROM submissions WHERE id = ?", (submission_id,)).fetchone())
+            camp = c.execute("SELECT * FROM campaigns WHERE id = ?", (row["campaign_id"],)).fetchone()
+            card = AuditScorecard.model_validate_json(
+                c.execute("SELECT doc FROM scorecards WHERE submission_id = ?", (submission_id,)).fetchone()["doc"])
+            final = final or clock.now() >= clock.parse(row["metrics_deadline"])
+            rules = CampaignRules.model_validate_json(camp["rules"])
+            rule, metrics = metrics_rule(rules, metrics, row["post_url"], final=final)
+            checks = [rule if check.ruleKey == "metrics_views" else check for check in card.ruleChecks]
+            status = decide_status([check.result for check in checks])
+            shown = metrics or card.metrics
+            card = AuditScorecard.model_validate({
+                **card.model_dump(), "ruleChecks": [check.model_dump() for check in checks], "status": status,
+                "metrics": shown.model_dump(),
+                "emvEur": emv_eur(row["platform"], shown.views, shown.likes, shown.comments), "auditedAt": clock.now()})
+            payment = _pay(c, settings, row, camp) if status == "VERIFIED" else Payment()
+            card = _with_payment(card, payment)
+            c.execute("UPDATE scorecards SET doc = ? WHERE submission_id = ?", (card.model_dump_json(), submission_id))
+            c.execute("UPDATE submissions SET status = ?, payout_status = ?, metrics_deadline = ? WHERE id = ?",
+                      (status, payment.status, row["metrics_deadline"] if status == "AWAITING_METRICS" else None,
+                       submission_id))
+    except sqlite3.IntegrityError:
+        pass  # paid by a concurrent call
+    return store.get_submission(submission_id)
+
+
+def expire_waiting(store: Store, settings: Settings) -> None:
+    """Final views check for submissions whose deadline passed (runs before events close; no scheduler needed)."""
+    with store.conn() as c:
+        due = [r["id"] for r in c.execute("SELECT id FROM submissions WHERE status = 'AWAITING_METRICS' "
+                                          "AND metrics_deadline <= ?", (clock.iso(clock.now()),))]
+    for submission_id in due:
+        recheck(store, settings, submission_id, final=True)
