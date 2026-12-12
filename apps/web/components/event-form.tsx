@@ -89,7 +89,7 @@ export function EventForm() {
         },
       };
       const created = await api.createCampaign(logo, data);
-      router.push(`/brand/events/${created.id}`);
+      router.push(`/brand/events/${created.id}?tab=influencers&created=1`);
     });
   }
 

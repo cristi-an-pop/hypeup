@@ -7,12 +7,12 @@ import { ApiError } from "./errors";
 import { cents, percent, RULE_NAMES } from "./format";
 import { clearMedia, saveMedia, videoLength } from "./media";
 import { emv, FRAMES, LOGO_AREA, seed, type Db } from "./mock-seed";
+import { approval, earnings } from "./payouts";
 import { disclosed, mentions, missingHashtags } from "./rules";
 
 // The whole product without a server: same rules for money and statuses as contracts/api.md.
 // Caption and length checks are real. Speech, logo and view numbers are samples, and the screens say so.
 const KEY = "hypeup-mock-v2";
-const FEE_PCT = 10;
 const QUEUED_MS = 900;
 const AUDIT_MS = 5000;
 const DAY = 86_400_000;
@@ -100,14 +100,14 @@ export class MockApi implements Api {
   }
   campaign(id: string) { return this.query(db => find(db.campaigns, id, "event")); }
 
-  topUp(id: string, amountEur: number, addVideos = 0) {
+  topUp(id: string, amountEur: number, addVideos?: number) {
     return this.change(db => {
       const campaign = find(db.campaigns, id, "event");
       this.requireOpen(campaign);
       if (!(amountEur > 0)) throw new ApiError(400, "BAD_REQUEST", "Enter an amount above €0.");
       campaign.budgetEur = cents(campaign.budgetEur + amountEur);
       campaign.escrowRemainingEur = cents(campaign.escrowRemainingEur + amountEur);
-      campaign.maxVideos += addVideos;
+      campaign.maxVideos += addVideos ?? Math.floor(Math.round(amountEur * 100) / Math.round(campaign.payoutPerVideoEur * 100));
       this.record(db, id, "LOCK", amountEur);
       db.submissions.filter(row => row.campaignId === id && row.payoutStatus === "AWAITING_BUDGET")
         .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt)).forEach(row => this.pay(db, row));
@@ -154,9 +154,12 @@ export class MockApi implements Api {
     });
   }
   offers(campaignId?: string) {
-    return this.query((db, user) => user.role === "BRAND"
-      ? db.offers.filter(row => (!campaignId || row.campaignId === campaignId) && db.campaigns.some(event => event.id === row.campaignId && event.brandId === user.id))
-      : db.offers.filter(row => row.influencerId === this.profile(db, user).id));
+    return this.query((db, user) => {
+      const offers = user.role === "BRAND"
+        ? db.offers.filter(row => (!campaignId || row.campaignId === campaignId) && db.campaigns.some(event => event.id === row.campaignId && event.brandId === user.id))
+        : db.offers.filter(row => row.influencerId === this.profile(db, user).id);
+      return offers.map(row => ({ ...row, videosPaid: db.submissions.filter(s => s.offerId === row.id && s.payoutStatus === "PAID").length }));
+    });
   }
   answerOffer(id: string, answer: "accept" | "decline") {
     return this.change((db, user) => {
@@ -192,7 +195,7 @@ export class MockApi implements Api {
         && row.campaignId === data.campaignId && row.status === "ACCEPTED")) {
         throw new ApiError(409, "OFFER_NOT_ACCEPTED", "Accept the offer before sending a video for it.");
       }
-      if (data.offerId && db.submissions.some(row => row.offerId === data.offerId)) throw new ApiError(409, "OFFER_USED", "You already sent a video for this offer.");
+      if (data.offerId && db.submissions.some(row => row.offerId === data.offerId && row.status !== "REJECTED")) throw new ApiError(409, "OFFER_USED", "You already sent a video for this offer.");
       const row: Submission = { ...data, id: newId("sub"), influencerId: influencer.id, videoUrl, submittedAt: this.stamp(), status: "PENDING" };
       db.submissions.unshift(row);
       db.durations[row.id] = duration;
@@ -287,12 +290,11 @@ export class MockApi implements Api {
     if (db.ledger.some(entry => entry.type === "RELEASE" && entry.submissionId === row.id)) return;
     const campaign = find(db.campaigns, row.campaignId, "event");
     const offer = db.offers.find(entry => entry.id === row.offerId);
-    const price = offer?.offeredPayoutEur ?? campaign.payoutPerVideoEur;
-    const paid = db.submissions.filter(other => other.campaignId === row.campaignId && other.influencerId === row.influencerId && other.payoutStatus === "PAID").length;
-    if (paid >= campaign.maxVideosPerInfluencer) { row.payoutStatus = "LIMIT_REACHED"; return; }
-    // An offer's price was set aside when it was sent.
-    if (!offer && price > free(campaign)) { row.payoutStatus = "AWAITING_BUDGET"; return; }
-    const fee = cents(price * FEE_PCT / 100), net = cents(price - fee);
+    const videos = db.submissions.filter(other => other.campaignId === row.campaignId);
+    const check = approval(campaign, row, videos, offer);
+    if (!check.price) { row.payoutStatus = check.topUp ? "AWAITING_BUDGET" : "LIMIT_REACHED"; return; }
+    const price = check.price;
+    const { fee, net } = earnings(price);
     campaign.escrowRemainingEur = cents(campaign.escrowRemainingEur - price);
     if (offer) campaign.committedEur = cents(campaign.committedEur - price);
     const influencer = find(db.influencers, row.influencerId, "influencer");
