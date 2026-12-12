@@ -18,7 +18,7 @@
 | Git User | Lane | Branch | Task | Updated |
 | :--- | :--- | :--- | :--- | :--- |
 | @Cristian Andrei Pop | SWE 3 — AI Auditor & Clip Studio | `main` | [2026-12-12 15:39] [@Cristian Andrei Pop] Ready for full-stack E2E rehearsal (`scripts/dev.sh`); optionally test 1 spoken Romanian clip (`TRANSCRIPT_TARGETED`) + C7 if time allows | 2026-12-12 15:39 |
-| @david | SWE 2 — Backend API | `main` | [2026-12-12 16:42] [@david] `DELETE /campaigns/{id}` added; influencer tags are read-only (edit route dropped from the contract); 81 api tests. Dorian: **Delete event** button (Close as fallback on 409) and show the influencer's own tags read-only (e.g. on their Events page or a profile card) from `GET /me` | 2026-12-12 16:42 |
+| @david | SWE 2 — Backend API | `main` | [2026-12-12 16:44] [@david] `DELETE /campaigns/{id}` added; influencer tags read-only. **Dorian, heads-up:** with David's OK I added a read-only "Your tags" card to the influencer Events page (`apps/web/components/influencer.tsx`, `ProfileTags`); type check and web tests pass. Still yours: a **Delete event** button (Close as fallback on 409) | 2026-12-12 16:44 |
 | @dorianpop1512@gmail.com | SWE 1 — Web | `main` | [2026-12-12 15:55] [@dorianpop1512@gmail.com] W1–W8 built in `apps/web`, tested offline and against the real api. L2 done: **Connect a live** in the Clips tab (TikTok link or camera test, Highlights, Sponsor and a Romanian phrase). Brand can withdraw a pending offer and approve or reject `NEEDS_REVIEW` videos. New event form: add/remove rules, logo size preview. Also changed on request: hooks and sound recognition in `services/ai-worker` (see `apps/web/INTEGRATION.md`). Next: own phone live (L1, L3), stage rehearsal (W9) | 2026-12-12 15:55 |
 
 ## Blocked / Needs Sync

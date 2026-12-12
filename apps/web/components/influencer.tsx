@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CheckCircle, Circle } from "@phosphor-icons/react";
-import type { BlindOffer, Campaign } from "@contracts/types";
+import type { BlindOffer, Campaign, Influencer } from "@contracts/types";
 import { api } from "@/lib/api";
 import { ApiError } from "@/lib/errors";
 import { day, eur, moment, PLATFORM, submissionState } from "@/lib/format";
@@ -16,11 +16,23 @@ import { ClipCard } from "./clips";
 import { useAccount } from "./shell";
 import { Back, Badge, EventLogo, Ledger, VideoPicker, Waiting } from "./ui";
 
+/** The influencer's profile as HypeUp sees it. Tags are read-only: HypeUp sets them from the profile. */
+function ProfileTags({ influencer }: { influencer: Influencer }) {
+  return <section className="panel stack tight" aria-label="Your profile">
+    <div className="between">
+      <div><h2>Your tags</h2><p className="muted">{influencer.handle} · {PLATFORM[influencer.platform]} · {influencer.zone} · {influencer.followers.toLocaleString()} followers</p></div>
+    </div>
+    <div className="chips">{influencer.tags.map(tag => <span key={tag} className="chip on">{tag}</span>)}</div>
+    <p className="muted">HypeUp sets these from your profile, and brands find you by them. Events that share a tag are highlighted below.</p>
+  </section>;
+}
+
 export function InfluencerEvents() {
   const { influencer } = useAccount();
   const { data: events, error, reload } = useLoad(() => api.campaigns(), "events", 5000);
   return <>
     <div className="page-header"><div><h1>Events</h1><p>Pick one, film a video, and get paid when it passes.</p></div></div>
+    {influencer && <ProfileTags influencer={influencer} />}
     {!events ? <Waiting error={error} retry={reload} /> : events.length ? <div className="cards">{events.map(event => {
       const shared = event.tags.filter(tag => influencer?.tags.includes(tag));
       return <Link key={event.id} className="panel event-card" href={`/influencer/events/${event.id}`}>
