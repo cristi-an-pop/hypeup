@@ -18,7 +18,7 @@ import httpx
 from contracts.schemas import (AuditScorecard, AuditedFrame, Campaign, CampaignRules, LogoDetection, PostMetrics,
                                RuleCheckResult, Submission, decide_status, emv_eur)
 
-from . import clock
+from . import clock, media
 from .config import Settings
 from .metrics import fetch, metrics_rule
 from .payouts import settle
@@ -97,17 +97,34 @@ def offline_scorecard(sub: Submission, campaign: Campaign, influencer_handle: st
 
 
 def _worker_scorecard(settings: Settings, sub: Submission, campaign: Campaign, video_path: str,
-                      metrics: PostMetrics | None) -> AuditScorecard:
+                      metrics: PostMetrics | None, handle: str) -> AuditScorecard:
     body = {"submission": sub.model_dump(mode="json", exclude_none=True),
-            "rules": campaign.rules.model_dump(mode="json", exclude_none=True), "videoPath": video_path}
+            "rules": campaign.rules.model_dump(mode="json", exclude_none=True), "videoPath": video_path,
+            "influencerHandle": handle}
     if metrics is not None:
         body["metrics"] = metrics.model_dump(mode="json", exclude_none=True)
+    logo = media.url_to_path(settings.uploads_dir, campaign.logoUrl)
+    if logo is not None and logo.is_file():
+        body["sponsorLogoPath"] = str(logo)  # reference image for the logo check
     response = httpx.post(f"{settings.ai_worker_url.rstrip('/')}/audit", json=body, timeout=settings.audit_timeout_sec)
     response.raise_for_status()
     card = AuditScorecard.model_validate(response.json())
     if card.submissionId != sub.id or card.campaignId != sub.campaignId:
         raise ValueError("worker scorecard is for a different submission")
-    return card
+    return _with_api_views_rule(card, campaign, sub, metrics)
+
+
+def _with_api_views_rule(card: AuditScorecard, campaign: Campaign, sub: Submission,
+                         metrics: PostMetrics | None) -> AuditScorecard:
+    """The api owns the post numbers, so it decides rule 1.1 itself. This keeps a video with an unreadable post from
+    being paid just because the worker saw no metrics, and keeps the deadline logic in one place."""
+    rule, metrics = metrics_rule(campaign.rules, metrics, sub.postUrl)
+    checks = [rule if c.ruleKey == "metrics_views" else c for c in card.ruleChecks]
+    update = {"ruleChecks": [c.model_dump() for c in checks], "status": decide_status([c.result for c in checks])}
+    if metrics is not None:
+        update.update(metrics=metrics.model_dump(),
+                      emvEur=emv_eur(sub.platform, metrics.views, metrics.likes, metrics.comments))
+    return AuditScorecard.model_validate({**card.model_dump(), **update})
 
 
 def run_audit(store: Store, settings: Settings, submission_id: str, video_path: str) -> None:
@@ -122,7 +139,7 @@ def run_audit(store: Store, settings: Settings, submission_id: str, video_path: 
         card = None
         if settings.worker_mode == "worker":
             try:
-                card = _worker_scorecard(settings, sub, campaign, video_path, metrics)
+                card = _worker_scorecard(settings, sub, campaign, video_path, metrics, handle)
             except Exception as error:  # unreachable worker, timeout, bad answer: keep the demo going
                 log.warning("ai-worker audit failed for %s, using the offline check: %s", submission_id, error)
         settle(store, settings, card or offline_scorecard(sub, campaign, handle, started, metrics))

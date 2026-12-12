@@ -28,11 +28,17 @@ trap 'kill "${pids[@]}" 2>/dev/null; wait 2>/dev/null' EXIT INT TERM
 apps/api/run.sh & pids+=($!)
 echo "api      http://localhost:8000"
 
+WORKER_PY=services/ai-worker/.venv/bin/python
 if [ -x services/ai-worker/run.sh ]; then
   services/ai-worker/run.sh & pids+=($!)
   echo "worker   http://localhost:8001"
+elif [ -f services/ai-worker/main.py ] && [ -x "$WORKER_PY" ]; then
+  (cd services/ai-worker && exec .venv/bin/python -m uvicorn main:app --port 8001) & pids+=($!)
+  echo "worker   http://localhost:8001 (MOCK_AI from .env; true = no paid calls)"
 else
-  echo "worker   not started (no services/ai-worker/run.sh yet); the api uses its offline results"
+  echo "worker   not started. Set it up once:"
+  echo "         python3 -m venv services/ai-worker/.venv && services/ai-worker/.venv/bin/pip install -r services/ai-worker/requirements.txt"
+  echo "         Until then the api uses its offline check and cached demo clips."
 fi
 
 if [ -f apps/web/package.json ]; then

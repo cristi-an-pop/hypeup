@@ -5,6 +5,8 @@ from datetime import timedelta
 
 import httpx
 
+from contracts.schemas import AuditScorecard
+
 from hypeup_api import audit, clock
 
 from .test_m1 import EVENT, auth, ledger, make, submit
@@ -116,3 +118,22 @@ def test_worker_receives_the_metrics(tmp_path, monkeypatch):
     sub_id = post(client, "usr_inf_andrei", TIKTOK_POST)
     assert sent["metrics"]["views"] == 1200 and sent["metrics"]["measuredAt"].endswith("Z")
     assert get(client, sub_id)["status"] == "AWAITING_METRICS"
+
+
+def test_api_decides_views_even_if_the_worker_skips_it(tmp_path, monkeypatch):
+    """The worker sees no metrics for an unreadable post and says SKIPPED; the api must not pay without the views check."""
+    client, app = make(tmp_path, worker_mode="worker")
+
+    def fake_worker(url, json, timeout):
+        sub = app.state.store.get_submission(json["submission"]["id"])
+        card = audit.offline_scorecard(sub, app.state.store.get_campaign(EVENT), "@maria.eats", 0).model_dump()
+        card["ruleChecks"] = [dict(c, result="SKIPPED", evidence="no metrics") if c["ruleKey"] == "metrics_views" else c
+                              for c in card["ruleChecks"]]
+        card["status"] = "VERIFIED"
+        return httpx.Response(200, json=AuditScorecard.model_validate(card).model_dump(mode="json"),
+                              request=httpx.Request("POST", url))
+    monkeypatch.setattr(audit.httpx, "post", fake_worker)
+    sub_id = post(client, "usr_inf_maria", "https://www.tiktok.com/@maria.eats/video/1")
+    assert get(client, sub_id)["status"] == "NEEDS_REVIEW"
+    assert views_rule(client, sub_id)[0]["result"] == "ERROR"
+    assert ledger(client) == [("LOCK", 300.0)]

@@ -18,12 +18,12 @@
 | Git User | Lane | Branch | Task | Updated |
 | :--- | :--- | :--- | :--- | :--- |
 | @Cristian Andrei Pop | SWE 3 — AI Auditor & Clip Studio | `main` | [2026-12-12 13:47] [@Cristian Andrei Pop] Agent A complete (M0/M1/M3: `/health`, `/audit`, `/suggest-tags`, deterministic rules, Deepgram + Gemini adapters); awaiting Agent B (`pipelines/{clips,reframe,render}.py`) | 2026-12-12 13:47 |
-| @david | SWE 2 — Backend API | `main` | [2026-12-12 13:54] [@david] M3 done: views re-check (cached numbers, deadline, fraud floor), root README; 46 api tests pass. All backend tasks for tonight are in (A1–A11 except the Apify scraper). Next: help the web and worker lanes connect to the api | 2026-12-12 13:54 |
+| @david | SWE 2 — Backend API | `main` | [2026-12-12 13:59] [@david] M0–M3 done; checked against Cristian's worker: api now sends handle + logo to `/audit` and decides the views rule itself; 47 api tests pass. Next: support web integration | 2026-12-12 13:59 |
 
 ## Blocked / Needs Sync
 | Git User | Blocker | Needs From | Updated |
 | :--- | :--- | :--- | :--- |
-| @david | [2026-12-12 12:53] [@david] Contracts changed a lot since 10:37 (rule results, Decimal money, fee per paid video, `endsAt`, budget top-up, views re-check, 9:16 reframing, 8 reason tags). Not a blocker: read before coding. | Everyone: pull, re-read `contracts/` (incl. `api.md`, `README.md`) and `DECISIONS.md` | 2026-12-12 12:53 |
+| @david | [2026-12-12 13:59] [@david] Integration check (worker in mock mode, keys blanked): `/clips` and `/render-clip` work with the api. `/audit` crashes (500) when FFmpeg is not installed: `_extract_frame` (pipelines/audit.py:122) raises `FileNotFoundError` even with `MOCK_AI=true`; the api falls back to its offline check meanwhile. Web: nothing on `main` yet; the api, fixtures and `contracts/api.md` are ready to connect. | Cristian: make mock mode work without FFmpeg (or catch the error per rule), add `services/ai-worker/run.sh`. Dorian: start `apps/web` against `http://localhost:8000` or the fixtures. | 2026-12-12 13:59 |
 
 ## Done
 | Git User | Lane | Summary | Commit / Tag | Completed |
