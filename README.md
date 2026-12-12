@@ -1,4 +1,5 @@
 <!-- [2026-12-12 20:30] [@dorianpop1512@gmail.com] Rewrote the README: product tour, every feature, setup, architecture, what is simulated, and the Art. 5.2 disclosure. This note covers all sections below. -->
+<!-- [2026-12-12 21:09] [@Cristian Andrei Pop] Linked docs/HYPEUP-Overview.pdf in the top nav and Docs table, and clarified HypeUp supports both brand campaigns and live events. -->
 
 <div align="center">
 
@@ -17,6 +18,7 @@
 </p>
 
 <p>
+<a href="docs/HYPEUP-Overview.pdf">2-Page Overview (PDF)</a> ·
 <a href="#-how-it-works">How it works</a> ·
 <a href="#-features">Features</a> ·
 <a href="#-get-started">Get started</a> ·
@@ -33,14 +35,14 @@
 
 ## 💜 What is HypeUp?
 
-HypeUp is a marketplace where brands and event organizers work with creators.
+HypeUp is a marketplace where brands and event organizers work with creators — for both **product/brand campaigns** and **live events**.
 
-Paying creators for event content usually means watching every video by hand: is the logo visible, did they say the line, is it marked as an ad? HypeUp does that check, shows the evidence, and releases the payment when the video passes.
+Paying creators for brand campaigns or event content usually means watching every video by hand: is the logo visible, did they say the line, is it marked as an ad? HypeUp does that check, shows the evidence, and releases the payment when the video passes.
 
 | | For brands and organizers | For creators |
 | :---: | --- | --- |
-| 🎯 | Find creators who fit the event | Find events that match your tags |
-| 🎬 | Turn one long recording into vertical clips | Get event clips you can post |
+| 🎯 | Find creators who fit the campaign or event | Find campaigns and events that match your tags |
+| 🎬 | Turn brand footage or event recordings into vertical clips | Get ready-to-post clips or film your own POV |
 | ✅ | See the evidence behind every check | See exactly which rule failed, then fix and resend |
 | 💸 | Pay only for videos that pass | Know your take-home pay before you accept |
 
@@ -283,6 +285,7 @@ Going live needs a licensed payment provider, official platform APIs and real ac
 
 | Topic | Where |
 | --- | --- |
+| Project overview | [**2-Page Overview (PDF)**](docs/HYPEUP-Overview.pdf) — product tour, architecture, measured costs & roadmap |
 | Requirements | [Event clips](docs/pillar-1-event-clipping.md) · [Checks and payouts](docs/pillar-2-verification-escrow.md) · [Marketplace](docs/pillar-3-marketplace.md) |
 | API routes and shared types | [contracts/api.md](contracts/api.md) · [contracts/README.md](contracts/README.md) |
 | Each service | [Web](apps/web/README.md) · [API](apps/api/README.md) · [Live capture](scripts/live-capture/README.md) |

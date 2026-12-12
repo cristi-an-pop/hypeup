@@ -142,6 +142,12 @@ function JobCard({ job: { id, name, step, result } }: { job: Job }) {
   </article>;
 }
 
+/** What the clip was cut for. Phrase, Highlights and Sponsor each cut on their own, so two clips can share a moment. */
+function cutFor(clip: EventClip) {
+  if (clip.phrase) return `Said “${clip.phrase}”`;
+  return clip.mode === "SPONSOR" ? "Sponsor" : "Highlight";
+}
+
 /** Titles the ai-worker gives when no AI has looked at the clip. Its reason is then only a placeholder. */
 const UNTAGGED = / at \d+:\d\d$/;
 
@@ -174,7 +180,7 @@ export function ClipCard({ clip, editable = false, onChange, onDelete }: {
       {isMock && showHook && clip.hookText && <span className="hook">{clip.hookText}</span>}
     </div>
     <div className="clip-info stack">
-      <div className="row">{!UNTAGGED.test(clip.title) && <Badge tone={clip.reasonTag === "SPONSOR_VISIBLE" ? "good" : "muted"}>{REASON[clip.reasonTag]}</Badge>}<span className="muted">{clock(clip.startSec)}–{clock(clip.endSec)}</span></div>
+      <div className="row">{!UNTAGGED.test(clip.title) && <Badge tone={clip.reasonTag === "SPONSOR_VISIBLE" ? "good" : "muted"}>{REASON[clip.reasonTag]}</Badge>}<span className="muted">{clock(clip.startSec)}–{clock(clip.endSec)} · {cutFor(clip)}</span></div>
       <h3>{clip.title}</h3>
       {clip.reason && <p className="muted">{clip.reason}</p>}
       {editable && (!writing && !clip.hookText
