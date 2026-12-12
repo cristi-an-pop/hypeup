@@ -50,6 +50,7 @@ class CandidateWindow:
     hook_text: Optional[str] = None
     has_logo: bool = False
     logo_box: Optional[Tuple[int, int, int, int]] = None
+    audio_summary: str = ""
     extra_tags: List[str] = field(default_factory=list)
 
 
@@ -203,12 +204,15 @@ def build_candidate_windows(
     scene_changes: List[Tuple[float, float]],
     clip_len: float = 10.0,
     max_clips: int = 3,
+    yamnet_events: Optional[Dict[str, Any]] = None,
 ) -> List[CandidateWindow]:
-    """Combine loudness peaks, scene changes, and full-video coverage grid into 6-8 candidates.
+    """Combine YAMNet audio events, loudness peaks, scene changes, and full-video grid into candidates.
 
     When 7.0 <= duration_sec <= 15.0 and max_clips == 1 (e.g. live phrase cuts),
     preserve the full [0.0, duration_sec] window uncut.
     """
+    from adapters import yamnet_adapter
+
     if duration_sec < 7.0:
         raise ValueError(f"Footage duration {duration_sec:.2f}s is shorter than minimum 7s clip length")
 
@@ -224,11 +228,18 @@ def build_candidate_windows(
                 reason_tag="ARTIST_SPEECH",
                 title=f"Event moment (0s-{int(end)}s)",
                 hook_text=_DEFAULT_HOOKS["ARTIST_SPEECH"],
+                audio_summary=yamnet_adapter.summarize_window_audio(yamnet_events, 0.0, end),
             )
         ]
 
     target_len = max(7.0, min(15.0, clip_len))
     raw_points: List[Tuple[float, str, float, ClipReasonTag]] = []
+
+    if yamnet_events and yamnet_events.get("available"):
+        peaks_by_cat = yamnet_events.get("peaks") or {}
+        for cat in ("CROWD_PEAK", "FIREWORKS", "ARTIST_SPEECH"):
+            for t_sec, score in peaks_by_cat.get(cat, [])[:3]:
+                raw_points.append((float(t_sec), "yamnet", 10.0 + float(score) * 10.0, cat))  # type: ignore[arg-type]
 
     for idx, (t_sec, lufs) in enumerate(loudness_peaks[:4]):
         tag: ClipReasonTag = "CROWD_PEAK" if idx % 2 == 0 else "CHORUS_DROP"
@@ -262,6 +273,7 @@ def build_candidate_windows(
                 reason_tag=default_tag,
                 title=f"Event moment ({int(s)}s-{int(e)}s)",
                 hook_text=_DEFAULT_HOOKS[default_tag],
+                audio_summary=yamnet_adapter.summarize_window_audio(yamnet_events, s, e),
             )
         )
         if len(candidates) >= 8:
@@ -365,16 +377,27 @@ async def generate_clips(req) -> List[EventClip]:
     footage_path = config.resolve_media_path(req.footagePath)
     meta = await asyncio.to_thread(probe_footage_sync, footage_path)
 
-    loudness_peaks, scene_changes = await asyncio.gather(
-        asyncio.to_thread(detect_loudness_peaks_sync, footage_path, meta.has_audio),
-        asyncio.to_thread(detect_scene_changes_sync, footage_path),
-    )
+    if settings.mock_ai:
+        loudness_peaks, scene_changes = await asyncio.gather(
+            asyncio.to_thread(detect_loudness_peaks_sync, footage_path, meta.has_audio),
+            asyncio.to_thread(detect_scene_changes_sync, footage_path),
+        )
+        yamnet_events = None
+    else:
+        from adapters import yamnet_adapter
+
+        loudness_peaks, scene_changes, yamnet_events = await asyncio.gather(
+            asyncio.to_thread(detect_loudness_peaks_sync, footage_path, meta.has_audio),
+            asyncio.to_thread(detect_scene_changes_sync, footage_path),
+            asyncio.to_thread(yamnet_adapter.detect_audio_events_sync, footage_path),
+        )
 
     candidates = build_candidate_windows(
         duration_sec=meta.duration_sec,
         loudness_peaks=loudness_peaks,
         scene_changes=scene_changes,
         max_clips=req.maxClips,
+        yamnet_events=yamnet_events,
     )
 
     work_dir = settings.uploads_dir / "clips" / "_work" / req.footage.id
@@ -438,6 +461,7 @@ async def generate_clips(req) -> List[EventClip]:
                     "startSec": c.start_sec,
                     "endSec": c.end_sec,
                     "transcript": "",
+                    "audioSummary": c.audio_summary,
                     "framePaths": [str(c.frame_path)] if c.frame_path else [],
                 }
                 for c in candidates

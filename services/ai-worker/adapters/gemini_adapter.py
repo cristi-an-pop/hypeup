@@ -304,7 +304,9 @@ async def classify_clip_candidates(
         start_s = cand.get("startSec", 0)
         end_s = cand.get("endSec", 0)
         transcript = cand.get("transcript", "")
-        contents.append(f"Candidate {win_id} ({start_s}s - {end_s}s). Transcript: {transcript!r}")
+        audio_summary = (cand.get("audioSummary") or "").strip()
+        audio_clause = f" Audio events (YAMNet): {audio_summary}." if audio_summary else ""
+        contents.append(f"Candidate {win_id} ({start_s}s - {end_s}s).{audio_clause} Transcript: {transcript!r}")
         for fp in cand.get("framePaths", [])[:2]:
             p = Path(fp)
             if p.exists():

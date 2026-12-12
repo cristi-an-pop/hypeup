@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -15,6 +16,7 @@ for _p in (str(REPO_ROOT), str(WORKER_DIR)):
         sys.path.insert(0, _p)
 
 import config
+from adapters import yamnet_adapter
 from contracts.schemas import EventClip
 from main import app
 from pipelines import clips as clips_pipeline
@@ -220,3 +222,63 @@ def test_clips_short_phrase_window_preserved_uncut(monkeypatch, tmp_path):
     assert len(clips) == 1
     assert clips[0].startSec == 0.0
     assert clips[0].endSec == actual_dur
+
+
+def test_yamnet_category_mapping_and_summary():
+    assert yamnet_adapter.map_label_to_category("Cheering") == "CROWD_PEAK"
+    assert yamnet_adapter.map_label_to_category("Fireworks") == "FIREWORKS"
+    assert yamnet_adapter.map_label_to_category("Speech") == "ARTIST_SPEECH"
+    assert yamnet_adapter.map_label_to_category("Singing") == "MUSIC_DROP"
+    assert yamnet_adapter.map_label_to_category("Silence") is None
+
+    # Speech suppressed when weak relative to loud music, emitted when dominant
+    cats_music_only = yamnet_adapter.score_frame_categories({"Music": 0.90, "Speech": 0.15})
+    assert "ARTIST_SPEECH" not in cats_music_only
+    assert cats_music_only["MUSIC_DROP"] == 0.90
+
+    cats_speech_dom = yamnet_adapter.score_frame_categories({"Music": 0.40, "Speech": 0.85, "Cheering": 0.72})
+    assert cats_speech_dom["ARTIST_SPEECH"] == 0.85
+    assert cats_speech_dom["CROWD_PEAK"] == 0.72
+
+    fake_events = {
+        "available": True,
+        "peaks": {"CROWD_PEAK": [(12.0, 0.84)], "FIREWORKS": [], "ARTIST_SPEECH": [], "MUSIC_DROP": []},
+        "timeline": [
+            {"time_sec": 10.0, "labels": {"Cheering": 0.84, "Crowd": 0.76, "Music": 0.62}},
+            {"time_sec": 14.0, "labels": {"Cheering": 0.50}},
+        ],
+    }
+    summary = yamnet_adapter.summarize_window_audio(fake_events, 9.0, 19.0)
+    assert summary == "Cheering (0.84), Crowd (0.76), Music (0.62)"
+
+
+def test_yamnet_graceful_fallback_when_unavailable(monkeypatch, tmp_path):
+    monkeypatch.setenv("MOCK_AI", "false")
+    monkeypatch.setenv("GEMINI_API_KEY", "")  # no paid call needed for fallback test
+
+    # Missing model file -> returns empty events cleanly without raising
+    with patch.object(yamnet_adapter, "MODEL_PATH", tmp_path / "missing_yamnet.tflite"):
+        ev = yamnet_adapter.detect_audio_events_sync(FIXTURE_MP4)
+        assert ev["available"] is False
+        assert ev["timeline"] == []
+
+        client = TestClient(app)
+        resp = client.post(
+            "/clips",
+            json={
+                "footage": {
+                    "id": "foot_yamnet_fallback",
+                    "campaignId": "camp_volt",
+                    "videoUrl": "/media/demo/festival-fixture.mp4",
+                    "durationSec": 48.0,
+                    "uploadedAt": "2026-12-12T15:56:00Z",
+                },
+                "footagePath": "uploads/demo/festival-fixture.mp4",
+                "mode": "HIGHLIGHTS",
+                "aspectRatio": "9:16",
+                "maxClips": 3,
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        clips = [EventClip.model_validate(item) for item in resp.json()]
+        assert len(clips) == 3
