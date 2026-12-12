@@ -18,7 +18,7 @@
 | Git User | Lane | Branch | Task | Updated |
 | :--- | :--- | :--- | :--- | :--- |
 | @Cristian Andrei Pop | SWE 3 — AI Auditor & Clip Studio | `main` | [2026-12-12 15:39] [@Cristian Andrei Pop] Ready for full-stack E2E rehearsal (`scripts/dev.sh`); optionally test 1 spoken Romanian clip (`TRANSCRIPT_TARGETED`) + C7 if time allows | 2026-12-12 15:39 |
-| @david | SWE 2 — Backend API | `main` | [2026-12-12 15:53] [@david] Brands can withdraw pending offers (`POST /offers/{id}/withdraw`, status `WITHDRAWN`); `GET /campaigns/{id}/footage`; 77 api tests. **Dorian:** add `WITHDRAWN` to the `OFFER` labels in `brand-event.tsx` (the lookup has no entry for it yet) and a Withdraw button on pending offers | 2026-12-12 15:53 |
+| @david | SWE 2 — Backend API | `main` | [2026-12-12 15:58] [@david] Withdraw for pending offers (`POST /offers/{id}/withdraw`, status `WITHDRAWN`); 77 api tests. **Dorian, blocks `next build`:** `npm run check` now fails in `brand-event.tsx:125` because the `OFFER` labels have no `WITHDRAWN` entry; add `WITHDRAWN: ["muted", "Withdrawn"]` and show "Send offer" again for withdrawn offers (line 126). `next dev` still runs | 2026-12-12 15:58 |
 | @dorianpop1512@gmail.com | SWE 1 — Web | `main` | [2026-12-12 14:48] [@dorianpop1512@gmail.com] W1–W8 built in `apps/web`, tested offline and against the real api. L2 done: **Connect a live** in the Clips tab (TikTok link or camera test, optional Romanian phrase). Next: own phone live (L1, L3), stage rehearsal (W9) | 2026-12-12 14:48 |
 
 ## Blocked / Needs Sync
