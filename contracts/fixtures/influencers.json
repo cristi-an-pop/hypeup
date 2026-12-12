@@ -1,0 +1,104 @@
+[
+  {
+    "id": "inf_andrei_tiktok",
+    "userId": "usr_inf_andrei",
+    "handle": "@andrei.vibes",
+    "platform": "TIKTOK",
+    "zone": "Bucharest",
+    "tags": [
+      "music",
+      "festival",
+      "nightlife"
+    ],
+    "followers": 182000,
+    "avgViews": 64000,
+    "engagementRatio": 0.071,
+    "avatarUrl": "/media/demo/avatars/inf_andrei_tiktok.png",
+    "walletBalanceEur": 0.0
+  },
+  {
+    "id": "inf_ioana_instagram",
+    "userId": "usr_inf_ioana",
+    "handle": "@ioana.on.tour",
+    "platform": "INSTAGRAM",
+    "zone": "Cluj-Napoca",
+    "tags": [
+      "festival",
+      "travel",
+      "lifestyle"
+    ],
+    "followers": 96000,
+    "avgViews": 31000,
+    "engagementRatio": 0.054,
+    "avatarUrl": "/media/demo/avatars/inf_ioana_instagram.png",
+    "walletBalanceEur": 0.0
+  },
+  {
+    "id": "inf_vlad_tiktok",
+    "userId": "usr_inf_vlad",
+    "handle": "@vlad.moves",
+    "platform": "TIKTOK",
+    "zone": "Constanța",
+    "tags": [
+      "fitness",
+      "sports",
+      "lifestyle"
+    ],
+    "followers": 240000,
+    "avgViews": 88000,
+    "engagementRatio": 0.046,
+    "avatarUrl": "/media/demo/avatars/inf_vlad_tiktok.png",
+    "walletBalanceEur": 0.0
+  },
+  {
+    "id": "inf_maria_tiktok",
+    "userId": "usr_inf_maria",
+    "handle": "@maria.eats",
+    "platform": "TIKTOK",
+    "zone": "Bucharest",
+    "tags": [
+      "food",
+      "lifestyle",
+      "students"
+    ],
+    "followers": 58000,
+    "avgViews": 22000,
+    "engagementRatio": 0.083,
+    "avatarUrl": "/media/demo/avatars/inf_maria_tiktok.png",
+    "walletBalanceEur": 0.0
+  },
+  {
+    "id": "inf_radu_instagram",
+    "userId": "usr_inf_radu",
+    "handle": "@radu.lens",
+    "platform": "INSTAGRAM",
+    "zone": "Timișoara",
+    "tags": [
+      "concerts",
+      "music",
+      "tech"
+    ],
+    "followers": 41000,
+    "avgViews": 12500,
+    "engagementRatio": 0.062,
+    "avatarUrl": "/media/demo/avatars/inf_radu_instagram.png",
+    "walletBalanceEur": 0.0
+  },
+  {
+    "id": "inf_elena_tiktok",
+    "userId": "usr_inf_elena",
+    "handle": "@elena.laughs",
+    "platform": "TIKTOK",
+    "zone": "Iași",
+    "tags": [
+      "comedy",
+      "students",
+      "gaming"
+    ],
+    "followers": 310000,
+    "avgViews": 120000,
+    "engagementRatio": 0.038,
+    "avatarUrl": "/media/demo/avatars/inf_elena_tiktok.png",
+    "walletBalanceEur": 0.0
+  }
+]

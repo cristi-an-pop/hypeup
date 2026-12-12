@@ -1,0 +1,45 @@
+"""Settings from the environment and the repo-root .env. Only the variables the api needs are read."""
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from decimal import Decimal
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+FIXTURES_DIR = REPO_ROOT / "contracts" / "fixtures"
+
+
+def _dotenv(name: str) -> str | None:
+    env_file = REPO_ROOT / ".env"
+    if not env_file.is_file():
+        return None
+    match = re.search(rf"^{re.escape(name)}=(.*)$", env_file.read_text(encoding="utf-8"), re.MULTILINE)
+    return match.group(1).strip() if match else None
+
+
+def env(name: str, default: str) -> str:
+    value = os.getenv(name) or _dotenv(name)
+    return value if value else default
+
+
+def _sqlite_path(url: str) -> Path:
+    if not url.startswith("sqlite:///"):
+        raise ValueError("DATABASE_URL must be sqlite:///<path> for the hackathon build")
+    path = Path(url.removeprefix("sqlite:///"))
+    return path if path.is_absolute() else REPO_ROOT / path
+
+
+@dataclass
+class Settings:
+    database_path: Path = field(default_factory=lambda: _sqlite_path(env("DATABASE_URL", "sqlite:///./hypeup.db")))
+    uploads_dir: Path = field(default_factory=lambda: REPO_ROOT / "uploads")
+    ai_worker_url: str = field(default_factory=lambda: env("AI_WORKER_URL", "http://localhost:8001"))
+    platform_fee_pct: Decimal = field(default_factory=lambda: Decimal(env("PLATFORM_FEE_PCT", "10")))
+    metrics_recheck_max_days: int = field(default_factory=lambda: int(env("METRICS_RECHECK_MAX_DAYS", "5")))
+    metrics_recheck_interval_hours: int = field(default_factory=lambda: int(env("METRICS_RECHECK_INTERVAL_HOURS", "24")))
+    # Signs demo login tokens. The default is fine for a local demo; set API_TOKEN_SECRET anywhere shared.
+    token_secret: str = field(default_factory=lambda: env("API_TOKEN_SECRET", "hypeup-local-demo-only"))
+    cors_origins: list[str] = field(default_factory=lambda: env(
+        "API_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(","))

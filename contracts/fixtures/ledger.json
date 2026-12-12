@@ -1,0 +1,9 @@
+[
+  {
+    "id": "led_lock_sunwave",
+    "campaignId": "cmp_sunwave_volt",
+    "type": "LOCK",
+    "amountEur": 300.0,
+    "createdAt": "2026-12-12T09:00:00Z"
+  }
+]

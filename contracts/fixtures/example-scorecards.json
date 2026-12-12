@@ -1,0 +1,107 @@
+[
+  {
+    "submissionId": "sub_demo_001",
+    "campaignId": "cmp_sunwave_volt",
+    "influencerId": "inf_andrei_tiktok",
+    "influencerHandle": "@andrei.vibes",
+    "platform": "TIKTOK",
+    "videoUrl": "/media/demo/highlight-1.mp4",
+    "caption": "Energie toată noaptea la Sunwave cu VOLT! #VOLT #Sunwave #ad",
+    "status": "VERIFIED",
+    "pipelineMode": "TRANSCRIPT_TARGETED",
+    "metrics": {
+      "views": 64200,
+      "likes": 4810,
+      "comments": 192,
+      "durationSec": 24.0,
+      "engagementRatio": 0.0779,
+      "fraudSuspected": false
+    },
+    "transcript": "Suntem la Sunwave și ținem energie toată noaptea cu VOLT! Clip realizat în parteneriat cu campania oficială.",
+    "sentiment": "POSITIVE",
+    "ruleChecks": [
+      {
+        "ruleKey": "metrics_views",
+        "label": "Minimum Views & Anti-Fraud Ratio",
+        "result": "PASSED",
+        "evidence": "64,200 views | 7.79% engagement ratio (organic)"
+      },
+      {
+        "ruleKey": "spoken_phrase",
+        "label": "Required Spoken Phrase",
+        "result": "PASSED",
+        "evidence": "Said 'energie toată noaptea' at 00:03.8"
+      },
+      {
+        "ruleKey": "logo_visibility",
+        "label": "Logo / Product Placement",
+        "result": "PASSED",
+        "evidence": "VOLT can detected across 3 frames (avg 9.4% screen area)"
+      },
+      {
+        "ruleKey": "brand_mentions",
+        "label": "Brand Verbal Mention",
+        "result": "PASSED",
+        "evidence": "Mentioned 'VOLT' 1x in transcript at 00:05.2 + 1x in caption (#VOLT)"
+      },
+      {
+        "ruleKey": "sentiment",
+        "label": "No Negative Sentiment",
+        "result": "PASSED",
+        "evidence": "Enthusiastic tone about festival energy"
+      },
+      {
+        "ruleKey": "disclosure",
+        "label": "Campaign Disclosure",
+        "result": "PASSED",
+        "evidence": "Explicit partnership disclosure detected in transcript"
+      },
+      {
+        "ruleKey": "brand_safety",
+        "label": "No Competitors / Hate Speech",
+        "result": "PASSED",
+        "evidence": "No banned competitors (Red Bull, Monster) or unsafe content in video/caption"
+      },
+      {
+        "ruleKey": "duration",
+        "label": "Clip Duration",
+        "result": "PASSED",
+        "evidence": "24.0 s (allowed 7-60 s)"
+      },
+      {
+        "ruleKey": "hashtags",
+        "label": "Required Hashtags",
+        "result": "PASSED",
+        "evidence": "Caption contains #VOLT, #Sunwave"
+      }
+    ],
+    "auditedFrames": [
+      {
+        "timestampSec": 5.2,
+        "imageUrl": "/media/demo/frame-5s.jpg",
+        "detections": [
+          {
+            "label": "VOLT",
+            "isCompetitor": false,
+            "confidence": 0.96,
+            "box2d": [
+              410,
+              320,
+              740,
+              605
+            ],
+            "screenAreaPct": 9.4
+          }
+        ]
+      }
+    ],
+    "avgLogoAreaPct": 9.4,
+    "emvEur": 1058.2,
+    "payoutGrossEur": 100.0,
+    "feeEur": 10.0,
+    "payoutReleasedEur": 90.0,
+    "auditCostUsd": 0.011,
+    "latencyMs": 6420,
+    "auditedAt": "2026-12-12T18:30:00Z"
+  }
+]

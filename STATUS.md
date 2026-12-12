@@ -18,7 +18,7 @@
 | Git User | Lane | Branch | Task | Updated |
 | :--- | :--- | :--- | :--- | :--- |
 | @Cristian Andrei Pop | All Pillars (SWE 1 / 2 / 3) | `main` | Pillar I aligned; ready to lock 12h closed-loop API spec & scaffold web/api/ai-worker | 2026-12-12 10:37 |
-| @david | SWE 2 — Backend API | `main` | [2026-12-12 12:59] [@david] Scaffold `apps/api` (FastAPI + SQLite): seeded users/events/influencers, held-funds ledger, routes from `contracts/api.md`, calls ai-worker `/audit` with mock fallback | 2026-12-12 12:59 |
+| @david | SWE 2 — Backend API | `main` | [2026-12-12 13:35] [@david] M0 done: `apps/api` runs on 8000 (health, demo login, /me, /tags, events and influencers from the seed, /media), 8 tests pass; fixtures in `contracts/fixtures/` for the web mock. Next: M1 (create event, submissions, ledger payout) | 2026-12-12 13:35 |
 
 ## Blocked / Needs Sync
 | Git User | Blocker | Needs From | Updated |

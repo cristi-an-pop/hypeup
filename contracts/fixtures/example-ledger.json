@@ -1,0 +1,26 @@
+[
+  {
+    "id": "led_lock_sunwave",
+    "campaignId": "cmp_sunwave_volt",
+    "type": "LOCK",
+    "amountEur": 300.0,
+    "createdAt": "2026-12-12T09:00:00Z"
+  },
+  {
+    "id": "led_release_sub001",
+    "campaignId": "cmp_sunwave_volt",
+    "submissionId": "sub_demo_001",
+    "influencerId": "inf_andrei_tiktok",
+    "type": "RELEASE",
+    "amountEur": 90.0,
+    "createdAt": "2026-12-12T18:30:01Z"
+  },
+  {
+    "id": "led_fee_sub001",
+    "campaignId": "cmp_sunwave_volt",
+    "submissionId": "sub_demo_001",
+    "type": "FEE",
+    "amountEur": 10.0,
+    "createdAt": "2026-12-12T18:30:01Z"
+  }
+]
