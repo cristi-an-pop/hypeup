@@ -1,7 +1,9 @@
 {
   "submissionId": "sub_demo_001",
   "campaignId": "camp_beach_please_redbull",
+  "influencerId": "inf_andrei_tiktok",
   "influencerHandle": "@andrei.vibes",
+  "platform": "TIKTOK",
   "videoUrl": "/demo/passed-clip.mp4",
   "caption": "Energie toata noaptea la Beach, Please! #BeachPlease #RedBull #ad",
   "status": "VERIFIED",
@@ -20,55 +22,55 @@
     {
       "ruleKey": "metrics_views",
       "label": "Minimum Views & Anti-Fraud Ratio",
-      "passed": true,
+      "result": "PASSED",
       "evidence": "64,200 views | 7.79% engagement ratio (organic)"
     },
     {
       "ruleKey": "spoken_phrase",
       "label": "Required Spoken Phrase",
-      "passed": true,
+      "result": "PASSED",
       "evidence": "Said 'ne tinem energia sus' at 00:03.8"
     },
     {
       "ruleKey": "logo_visibility",
       "label": "Logo / Product Placement",
-      "passed": true,
+      "result": "PASSED",
       "evidence": "Red Bull can detected across 3 frames (avg 9.4% screen area)"
     },
     {
       "ruleKey": "brand_mentions",
       "label": "Brand Verbal Mention",
-      "passed": true,
-      "evidence": "Mentioned 'Red Bull' 1x at 00:05.2"
+      "result": "PASSED",
+      "evidence": "Mentioned 'Red Bull' 1x in transcript at 00:05.2 + 1x in caption (#RedBull)"
     },
     {
       "ruleKey": "sentiment",
-      "label": "Positive Sentiment",
-      "passed": true,
+      "label": "No Negative Sentiment",
+      "result": "PASSED",
       "evidence": "Enthusiastic tone about festival energy"
     },
     {
       "ruleKey": "disclosure",
       "label": "Campaign Disclosure",
-      "passed": true,
+      "result": "PASSED",
       "evidence": "Explicit partnership disclosure detected in transcript"
     },
     {
       "ruleKey": "brand_safety",
       "label": "No Competitors / Hate Speech",
-      "passed": true,
+      "result": "PASSED",
       "evidence": "Zero banned competitors or unsafe content in video/caption"
     },
     {
       "ruleKey": "duration",
       "label": "Clip Duration",
-      "passed": true,
+      "result": "PASSED",
       "evidence": "24.0 s (allowed 7-60 s)"
     },
     {
       "ruleKey": "hashtags",
       "label": "Required Hashtags",
-      "passed": true,
+      "result": "PASSED",
       "evidence": "Caption contains #BeachPlease, #RedBull"
     }
   ],
@@ -93,8 +95,11 @@
     }
   ],
   "avgLogoAreaPct": 9.4,
-  "emvEur": 412.5,
-  "payoutReleasedEur": 125.0,
+  "emvEur": 1058.2,
+  "payoutGrossEur": 125.0,
+  "feeEur": 12.5,
+  "payoutReleasedEur": 112.5,
   "auditCostUsd": 0.011,
-  "latencyMs": 6420
+  "latencyMs": 6420,
+  "auditedAt": "2026-12-12T18:30:00Z"
 }

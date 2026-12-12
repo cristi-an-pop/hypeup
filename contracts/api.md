@@ -1,0 +1,102 @@
+# API routes (initial definition)
+
+> [2026-12-12 12:30] [@david] First definition of the routes between web (3000), api (8000) and ai-worker (8001). Types are in `types.ts` / `schemas.py`; conventions in `README.md`. Change a route here and in `DECISIONS.md` in the same commit.
+
+**Who calls whom.** The web app calls only the api. The api calls the ai-worker. The ai-worker never touches the database or the ledger; it returns results and the api stores them and moves money.
+
+**Common rules.**
+- JSON bodies, except uploads (`multipart/form-data`).
+- Auth: `Authorization: Bearer <token>` from `POST /auth/login`. Routes marked BRAND or INFLUENCER return `403` for the other role, and `403` when the caller does not own the resource (for example another brand's event).
+- Errors: `{"error": {"code": "BUDGET_EXHAUSTED", "message": "..."}}` with `400` invalid input, `401` no token, `403` wrong role or owner, `404` not found, `409` conflict (state does not allow it), `422` schema validation.
+- Uploaded files are served at `GET /media/...` and referenced by URL in responses (`logoUrl`, `videoUrl`, `clipUrl`).
+- Mock modes: `NEXT_PUBLIC_USE_MOCK=true` makes the web app read fixtures instead of the api; `MOCK_AI=true` makes the ai-worker return deterministic results.
+
+## api (port 8000)
+
+### Accounts
+
+| Method and path | Role | Body | Returns |
+| --- | --- | --- | --- |
+| `POST /auth/login` | any | `{ "userId": string }` (seeded accounts) | `{ "token": string, "user": User }` |
+| `GET /me` | any | — | `{ "user": User, "influencer"?: Influencer }` |
+| `GET /tags` | any | — | `Tag[]` |
+
+### Events (Pillar III)
+
+| Method and path | Role | Body | Returns | Notes |
+| --- | --- | --- | --- | --- |
+| `POST /suggestions/tags` | BRAND | `{ title, description, targetAudience? }` | `{ "tags": Tag[] }` | Calls ai-worker; keyword fallback offline. Used while filling the form. |
+| `POST /campaigns` | BRAND | multipart: `logo` file + `data` JSON (`title, description, websiteUrl, targetAudience?, tags, maxVideos, maxVideosPerInfluencer, payoutPerVideoEur, rules`) | `Campaign` | Sets `budgetEur`, `escrowRemainingEur = budgetEur`, writes `LOCK`. |
+| `GET /campaigns` | any | query `?mine=true` (brand's own) | `Campaign[]` | Influencers see `OPEN` events. |
+| `GET /campaigns/{id}` | any | — | `Campaign` | |
+| `GET /campaigns/{id}/suggested-influencers` | BRAND owner | query `?limit=10` | `SuggestedInfluencer[]` | Filter on shared tags; sort by overlap, city, engagement. |
+| `POST /campaigns/{id}/close` | BRAND owner | — | `Campaign` | Writes `REFUND` for `escrowRemainingEur`, sets `CLOSED`. Optional for the demo. |
+
+### Influencers
+
+| Method and path | Role | Body | Returns |
+| --- | --- | --- | --- |
+| `GET /influencers` | BRAND | query `?tag=&zone=` | `Influencer[]` |
+| `GET /influencers/{id}` | any | — | `Influencer` |
+| `PATCH /influencers/me` | INFLUENCER | `{ tags?, zone? }` | `Influencer` |
+
+### Blind offers (Pillar III)
+
+| Method and path | Role | Body | Returns | Notes |
+| --- | --- | --- | --- | --- |
+| `POST /offers` | BRAND owner | `{ campaignId, influencerId, offeredPayoutEur, message }` | `BlindOffer` | `409` if the event is closed or an offer to this influencer is already pending. |
+| `GET /offers` | any | query `?campaignId=` (brand) | `BlindOffer[]` | Influencers get their own offers. |
+| `POST /offers/{id}/accept` | INFLUENCER (recipient) | — | `BlindOffer` | `409` unless `PENDING`. |
+| `POST /offers/{id}/decline` | INFLUENCER (recipient) | — | `BlindOffer` | `409` unless `PENDING`. |
+
+### Submissions and verification (Pillar II)
+
+| Method and path | Role | Body | Returns | Notes |
+| --- | --- | --- | --- | --- |
+| `POST /submissions` | INFLUENCER | multipart: `video` file + `data` JSON (`campaignId, platform, caption, postUrl?, offerId?`) | `Submission` (`PENDING`) | Starts the audit in the background. `409` if the event is closed or the offer is not this influencer's accepted offer. |
+| `GET /submissions/{id}` | owner influencer or event's brand | — | `Submission` | Web polls every 2 s until `VERIFIED`, `REJECTED` or `NEEDS_REVIEW`. |
+| `GET /submissions/{id}/scorecard` | same | — | `AuditScorecard` | `404` until the audit finishes. |
+| `GET /campaigns/{id}/submissions` | BRAND owner | — | `Submission[]` | |
+
+On a finished audit the api, in one database transaction:
+1. Stores the scorecard.
+2. If `VERIFIED`: price = accepted offer's `offeredPayoutEur` if `offerId`, else `payoutPerVideoEur`. Skip payment (keep `VERIFIED`, payout 0, evidence "budget exhausted" or "per-influencer limit reached") if `escrowRemainingEur < price` or the influencer already has `maxVideosPerInfluencer` paid videos in this event. Otherwise decrease `escrowRemainingEur` by the price, write `RELEASE` (net) and `FEE`, and add the net to the influencer's wallet. A unique index on `RELEASE.submissionId` prevents paying twice.
+
+### Held funds
+
+| Method and path | Role | Returns |
+| --- | --- | --- |
+| `GET /campaigns/{id}/ledger` | BRAND owner | `LedgerEntry[]` |
+| `GET /influencers/me/ledger` | INFLUENCER | `LedgerEntry[]` (their `RELEASE` rows) |
+
+### Footage and clips (Pillar I)
+
+| Method and path | Role | Body | Returns | Notes |
+| --- | --- | --- | --- | --- |
+| `POST /campaigns/{id}/footage` | BRAND owner | multipart: `video` file | `Footage` | |
+| `POST /footage/{id}/clips` | BRAND owner | `{ mode: ClipMode, aspectRatio?: AspectRatio, maxClips?: number }` | `EventClip[]` | Calls ai-worker `/clips`. Sponsor mode uses the event's logo. Defaults: `9:16`, 3 clips. |
+| `GET /campaigns/{id}/clips` | any | — | `EventClip[]` | Influencers browse clips to post (Pillar II "suggest clip"). |
+| `PATCH /clips/{id}` | BRAND owner | `{ hookText?, startSec?, endSec? }` | `EventClip` | Re-renders the clip. Length must stay 7–15 s. |
+
+### Popular clips check (Pillar II, Pro)
+
+| Method and path | Role | Returns | Notes |
+| --- | --- | --- | --- |
+| `GET /campaigns/{id}/organic-leads` | BRAND owner | `OrganicLead[]` | Cached scraped posts for the demo. Plan limits: to be defined. |
+
+## ai-worker (port 8001, called only by the api)
+
+| Method and path | Body | Returns | Notes |
+| --- | --- | --- | --- |
+| `GET /health` | — | `{ "ok": true, "mockAi": boolean }` | |
+| `POST /audit` | `{ submission: Submission, rules: CampaignRules, videoPath: string, metrics?: PostMetrics }` | `AuditScorecard` with payout fields 0 | The api fills payout fields after the ledger step. `MOCK_AI=true` returns `mock-audit.json`-shaped results. |
+| `POST /clips` | `{ footage: Footage, footagePath: string, mode: ClipMode, aspectRatio: AspectRatio, maxClips: number, sponsorLogoPath?: string, brandName?: string }` | `EventClip[]` | Renders clips to disk and returns their paths as `clipUrl`. |
+| `POST /render-clip` | `{ clip: EventClip, footagePath: string }` | `EventClip` | Re-renders after a hook or trim edit. |
+| `POST /suggest-tags` | `{ title, description, targetAudience? }` | `{ "tags": Tag[] }` | Only values from `TAGS`. |
+
+`videoPath`, `footagePath` and `sponsorLogoPath` are paths on the shared local disk (`uploads/`), since both services run on the same machine for the demo.
+
+## Open
+
+- Pagination is not defined; lists are small for the demo.
+- Brand subscription plans and the Pro limit for organic leads have no data yet.

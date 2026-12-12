@@ -47,50 +47,57 @@ Under PSD2, a marketplace that collects money owed to sellers is generally doing
 
 There is no standard formula, and engagement on top of an ad CPM can double-count. One published calculator uses:
 
-`EMV = views / 1000 × CPM + likes × $0.10 + comments × $1.00`, with CPM $6 for TikTok and $9 for Instagram. [EMV calculator](https://www.shortsintel.com/tools/emv-calculator) · [Caveats](https://viral.app/blog/guides/earned-media-value-calculator)
+`EMV = views / 1000 × CPM + likes × $0.10 + comments × $1.00`, with CPM $6 for TikTok and $9 for Instagram. HYPEUP applies the same numbers in euros (`schemas.emv_eur`). [EMV calculator](https://www.shortsintel.com/tools/emv-calculator) · [Caveats](https://viral.app/blog/guides/earned-media-value-calculator)
 
 Use one formula for every campaign, show it next to the number, and compare only within HYPEUP.
 
 ## Hackathon implementation
 
-> [2026-12-12 12:01] [@david] Simple atomic ledger in the database, no payment provider. Based on the team's plan, adjusted to fit the contracts and include the commission.
+> [2026-12-12 12:01] [@david] Simple atomic ledger in the database, no payment provider. Based on the team's plan, adjusted to fit the contracts.
+> [2026-12-12 12:30] [@david] The fee is now taken from each paid video, not charged upfront: the brand pays a fixed budget and HYPEUP earns only on accomplished videos. Added offer prices and the per-influencer limit.
 
-No Stripe for the demo: Connect onboarding and KYC would take hours. Money is simulated in `apps/api`'s database (SQLite now; the same SQL works on Postgres).
+No Stripe for the demo: Connect onboarding and KYC would take hours. Money is simulated in `apps/api`'s database (SQLite now; the same SQL works on Postgres). Use Python `Decimal` and store cents or `NUMERIC(12,2)`, never floats.
+
+### Who pays what
+
+The brand pays a fixed budget, `maxVideos × payoutPerVideoEur`. For each video that passes, HYPEUP keeps `PLATFORM_FEE_PCT` (default 10%) of that video's price and the influencer receives the rest. Budget that is never used goes back to the brand in full, with no fee. Example: €1,000 for 10 videos at €100 → each paid video moves €100 out of the budget: €90 to the influencer, €10 to HYPEUP.
 
 ### Data
 
 | Where | Field | Meaning |
 | --- | --- | --- |
-| `campaigns` | `budgetEur` | `maxVideos × payoutPerVideoEur` |
-| `campaigns` | `escrowRemainingEur` | Starts equal to `budgetEur`; goes down with each payout |
-| `campaigns` | `payoutPerVideoEur` | Paid per verified video |
-| `users` (influencers) | `walletBalanceEur` | Simulated money received |
-| `ledger_entries` | `id, campaignId, submissionId?, influencerHandle?, type, amountEur, createdAt` | Audit log; `type` is `LOCK`, `FEE`, `RELEASE` or `REFUND` (`LedgerEntry` in `contracts/`) |
+| `campaigns` | `budgetEur` | `maxVideos × payoutPerVideoEur`, paid by the brand |
+| `campaigns` | `escrowRemainingEur` | Starts equal to `budgetEur`; goes down by the gross price of each paid video |
+| `campaigns` | `payoutPerVideoEur` | Gross price per video, before the fee |
+| `campaigns` | `maxVideosPerInfluencer` | Paid videos allowed per influencer (default 1) |
+| `offers` | `offeredPayoutEur` | Gross price agreed in an accepted blind offer |
+| `influencers` | `walletBalanceEur` | Simulated money received, net of fee |
+| `ledger_entries` | `id, campaignId, submissionId?, influencerId?, type, amountEur, createdAt` | `LOCK`, `RELEASE`, `FEE`, `REFUND` (`LedgerEntry` in `contracts/`) |
 
-Add a unique index on `ledger_entries(submissionId)` for `RELEASE` rows, so one submission can never be paid twice.
+Unique index on `ledger_entries(submissionId)` where `type = 'RELEASE'`, so one submission can never be paid twice.
 
 ### Operations
 
-1. **Create event** (`POST /campaigns`), one transaction:
-   - `escrowRemainingEur = budgetEur`.
-   - Insert `LOCK` for `budgetEur`.
-   - Insert `FEE` for `budgetEur × PLATFORM_FEE_PCT / 100` (`.env`, default 10). The brand pays the fee on top, the way Influee and Insense charge, so influencers receive the full price per video.
+1. **Create event** (`POST /campaigns`), one transaction: `escrowRemainingEur = budgetEur`; insert `LOCK` for `budgetEur`.
 2. **Submission `VERIFIED`**, one transaction:
-   - `UPDATE campaigns SET escrowRemainingEur = escrowRemainingEur - :payout WHERE id = :id AND escrowRemainingEur >= :payout`. If no row changed, the budget is used up: keep the submission `VERIFIED` with `payoutReleasedEur = 0` and show "budget exhausted".
-   - Insert `RELEASE` for the payout. If the unique index rejects it, the submission was already paid: roll back and return the existing result.
-   - `walletBalanceEur += payout` for the influencer; set `AuditScorecard.payoutReleasedEur`.
-3. **Submission `REJECTED`**: no money moves.
+   - Price `P` = the accepted offer's `offeredPayoutEur` if the submission has `offerId`, otherwise `payoutPerVideoEur`.
+   - If the influencer already has `maxVideosPerInfluencer` `RELEASE` rows in this event: no payment, evidence "per-influencer limit reached".
+   - `UPDATE campaigns SET escrowRemainingEur = escrowRemainingEur - :P WHERE id = :id AND escrowRemainingEur >= :P`. If no row changed: no payment, evidence "budget exhausted".
+   - `fee = to_cents(P × PLATFORM_FEE_PCT / 100)`, `net = P − fee`.
+   - Insert `RELEASE` for `net` and `FEE` for `fee`. If the unique index rejects the `RELEASE`, the submission was already paid: roll back and return the stored result.
+   - `walletBalanceEur += net`; scorecard `payoutGrossEur = P`, `feeEur = fee`, `payoutReleasedEur = net`.
+3. **Submission `REJECTED` or `NEEDS_REVIEW`**: no money moves. A reviewer can later mark a `NEEDS_REVIEW` submission `VERIFIED`, which runs step 2.
 4. **Close event** (only if time remains): insert `REFUND` for `escrowRemainingEur` and set it to 0.
 
-The conditional `UPDATE` plus the unique index make double payments impossible even if the auditor reports the same result twice. No separate `PAID` status is needed.
+The conditional `UPDATE` plus the unique index make double payments impossible even if the auditor reports the same result twice.
 
 ### What the demo shows
 
 - On the event: "€1,000 held for payouts" with a progress bar (avoid the word "escrow", see above).
-- Live: a clip passes the audit → the event's held amount drops (€1,000 → €900), the influencer's wallet shows +€100, and a `RELEASE` row appears in the transactions table.
+- Live: a clip passes the audit → the event's held amount drops (€1,000 → €900), the influencer's wallet shows +€90, and `RELEASE €90` and `FEE €10` rows appear in the transactions table.
 
 ### If 20 minutes remain at the end
 
-Put Stripe Checkout in test mode behind a "Fund event" button and write the `LOCK` and `FEE` rows from its success webhook. Test mode moves no real money. [Stripe Checkout](https://docs.stripe.com/payments/checkout) · [Testing](https://docs.stripe.com/testing)
+Put Stripe Checkout in test mode behind a "Fund event" button and write the `LOCK` row from its success webhook. Test mode moves no real money. [Stripe Checkout](https://docs.stripe.com/payments/checkout) · [Testing](https://docs.stripe.com/testing)
 
-After the hackathon, `LOCK` maps to the brand's charge and `RELEASE` to a Connect transfer (see above).
+After the hackathon, `LOCK` maps to the brand's charge, `RELEASE` to a Connect transfer of the net amount, and `FEE` stays on the platform account (see above).

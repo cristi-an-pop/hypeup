@@ -3,6 +3,7 @@
 > [2026-12-12 11:16] [@david] First iteration. Contains only what the handwritten P III sheet, the whiteboard and the pillar summary state; nothing added.
 > [2026-12-12 11:49] [@david] Team decisions: tags come from one predefined list shared by influencers and events; target audience is optional.
 > [2026-12-12 12:28] [@david] Linked the Pillar III research folder.
+> [2026-12-12 12:30] [@david] Team decisions: events belong to the brand that created them; one influencer is paid for at most `maxVideosPerInfluencer` videos per event (default 1); an accepted blind offer's price is what that video pays.
 
 See the [implementation research](pillar-3/implementation-research.md) and [Pillar III status tracker](pillar-3/STATUS.md). Research briefs: [matching and audience](pillar-3/matching-and-audience.md) · [accounts and storage](pillar-3/accounts-and-storage.md) · [marketplace benchmarks](pillar-3/marketplace-benchmarks.md).
 

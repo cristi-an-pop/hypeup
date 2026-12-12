@@ -8,13 +8,13 @@ Start with seeded brands and influencers, one event-creation form and one offer 
 
 | Flow | Requirement | Contract types | Details |
 | --- | --- | --- | --- |
-| Sign in as Brand or Influencer | 1 | `AccountRole` | [Accounts and storage](accounts-and-storage.md#sign-in-with-a-role) |
+| Sign in as Brand or Influencer | 1 | `User`, `AccountRole`; events owned via `Campaign.brandId` | [Accounts and storage](accounts-and-storage.md#sign-in-with-a-role) · routes in [`contracts/api.md`](../../contracts/api.md) |
 | Influencer profile with tags, city and audience numbers | 2 | `Influencer`, `Tag`, `TAGS` | [Audience checks](matching-and-audience.md#checking-the-audience) |
 | Brand creates an event: logo, title, description, link, optional target audience, rules, videos, price per video, budget | 5, 6, 7 | `Campaign`, `CampaignRules` | Logo upload: [files](accounts-and-storage.md#logo-and-video-files) |
 | Suggested tags and influencers while creating the event | 3 | `Tag`, `Influencer` | [Matching](matching-and-audience.md) |
 | Blind offer: brand → influencer; accept or decline | 8 | `BlindOffer`, `OfferStatus` | [How others do offers](marketplace-benchmarks.md#what-this-means-for-hypeup) |
 | Influencer uploads a video to the event | 4, whiteboard | `Submission` → Pillar II `AuditScorecard` | [P2 requirements](../pillar-2-verification-escrow.md) |
-| Payout after the video passes | 4 | `AuditScorecard.payoutReleasedEur`, `Campaign.escrowRemainingEur` | [P2 held funds](../pillar-2/escrow-and-payouts.md) |
+| Payout after the video passes | 4 | `AuditScorecard.payoutGrossEur/feeEur/payoutReleasedEur`, `Campaign.escrowRemainingEur`, `maxVideosPerInfluencer` | [P2 held funds](../pillar-2/escrow-and-payouts.md#hackathon-implementation) |
 
 ## Three implementation paths
 

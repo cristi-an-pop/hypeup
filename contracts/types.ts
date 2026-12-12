@@ -1,9 +1,38 @@
+// HYPEUP shared contracts. Keep in sync with schemas.py (same names, same fields).
+// Conventions and glossary: contracts/README.md. Routes: contracts/api.md.
+//   Money: EUR as a JSON number with at most 2 decimals; the api computes it with Python Decimal.
+//   Dates: ISO 8601 UTC strings, e.g. "2026-12-12T18:30:00Z".
+//   "Campaign" in code = the "event" a brand creates in the UI. Source video for clipping = "footage".
+
+export type IsoDateTime = string;
+export type Eur = number;
+
 export type AccountRole = 'BRAND' | 'INFLUENCER';
-export type AuditStatus = 'PENDING' | 'AUDITING' | 'VERIFIED' | 'REJECTED';
+// NEEDS_REVIEW: no rule failed but at least one could not be checked (provider error); a person decides.
+export type AuditStatus = 'PENDING' | 'AUDITING' | 'VERIFIED' | 'REJECTED' | 'NEEDS_REVIEW';
+// MUSIC_ONLY_FALLBACK: no speech found; spoken rules use the caption where allowed (see Pillar II doc).
 export type PipelineMode = 'TRANSCRIPT_TARGETED' | 'MUSIC_ONLY_FALLBACK';
 export type OfferStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED';
+export type CampaignStatus = 'OPEN' | 'CLOSED';
 export type SocialPlatform = 'TIKTOK' | 'INSTAGRAM';
 export type LedgerEntryType = 'LOCK' | 'FEE' | 'RELEASE' | 'REFUND';
+// SKIPPED: rule not required by the brand or not applicable (e.g. no public post yet). ERROR: check could not run.
+export type RuleResult = 'PASSED' | 'FAILED' | 'SKIPPED' | 'ERROR';
+export type Sentiment = 'POSITIVE' | 'NEUTRAL' | 'NEGATIVE';
+
+// Pillar I
+export type ClipMode = 'HIGHLIGHTS' | 'SPONSOR';
+export type ClipReasonTag =
+  | 'CROWD_PEAK'
+  | 'SPONSOR_VISIBLE'
+  | 'CHORUS_DROP'
+  | 'FIREWORKS'
+  | 'ARTIST_SPEECH'     // artist speaks to the crowd
+  | 'ARTIST_MOMENT'     // artist enters, leaves, or an emotional moment
+  | 'HUMAN_CONNECTION'  // interaction between people, e.g. mic handed to a fan
+  | 'MEME_POTENTIAL';   // setup and reaction that could be shared as a meme
+export type AspectRatio = '9:16' | '1:1' | '16:9';
+export type ReframeMethod = 'CENTER_CROP' | 'SUBJECT_CROP' | 'LOGO_AWARE_CROP' | 'FIT_BLUR_PAD';
 
 // One predefined tag list shared by influencer profiles and events (Pillar III).
 // PROVISIONAL contents: edit here and in schemas.py together.
@@ -27,71 +56,86 @@ export const RULE_KEYS = [
 ] as const;
 export type RuleKey = (typeof RULE_KEYS)[number];
 
+export interface User {
+  id: string;
+  role: AccountRole;
+  displayName: string;
+  email?: string;
+  avatarUrl?: string;
+}
+
 export interface CampaignRules {
-  minViews: number;
-  minEngagementRatio: number; // (likes + comments) / views anti-fraud floor
+  minViews?: number; // unset = metrics rule SKIPPED
+  minEngagementRatio?: number; // 0..1, (likes + comments) / views anti-fraud floor; unset = not checked
   requiredSpokenPhrase?: string;
   targetBrandName: string;
   targetProductName?: string; // 1.3 product to match, best effort
-  minBrandMentions: number;
+  minBrandMentions: number; // 0 = not required; counted in transcript + caption
   requireLogoVisibility: boolean;
-  minLogoAreaPct: number;
-  requirePositiveSentiment: boolean;
+  minLogoAreaPct: number; // 0..100
+  blockNegativeSentiment: boolean; // passes on POSITIVE or NEUTRAL
   requireCampaignDisclosure: boolean;
   bannedCompetitors: string[];
   blockHateSpeech: boolean;
-  minDurationSec: number;
+  minDurationSec: number; // <= maxDurationSec
   maxDurationSec: number;
   requiredHashtags: string[];
-  targetAudioTrack?: string;
 }
 
-// An event created by a brand (Pillar III). Only BRAND accounts create events.
+// The "event" a brand creates (Pillar III). Only BRAND accounts create them.
 export interface Campaign {
   id: string;
+  brandId: string; // User.id of the owning brand
   orgName: string;
   logoUrl: string;
   title: string;
   description: string;
   websiteUrl: string;
-  targetAudience?: string; // optional
+  targetAudience?: string;
   tags: Tag[];
-  budgetEur: number;
-  escrowRemainingEur: number;
+  status: CampaignStatus;
+  budgetEur: Eur; // = maxVideos × payoutPerVideoEur, paid by the brand; fee comes out of each payout
+  escrowRemainingEur: Eur; // 0..budgetEur
   maxVideos: number;
-  payoutPerVideoEur: number;
+  maxVideosPerInfluencer: number; // 1..maxVideos; enforced when a submission is VERIFIED
+  payoutPerVideoEur: Eur; // gross price per video, before the platform fee
   rules: CampaignRules;
+  createdAt: IsoDateTime;
 }
 
+// One profile per platform account; (platform, handle) is unique.
 export interface Influencer {
+  id: string;
+  userId: string; // User.id of the influencer account
   handle: string;
   platform: SocialPlatform;
   zone: string; // city
   tags: Tag[];
   followers: number;
   avgViews: number;
-  engagementRatio: number;
+  engagementRatio: number; // 0..1
   avatarUrl: string;
-  walletBalanceEur: number; // simulated payouts received
+  walletBalanceEur: Eur; // simulated payouts received (net of fee)
 }
 
+// Brand → chosen influencer. An accepted offer's price replaces payoutPerVideoEur for submissions that reference it.
 export interface BlindOffer {
   id: string;
   campaignId: string;
-  influencerHandle: string;
-  influencerZone: string;
-  offeredPayoutEur: number;
+  influencerId: string;
+  influencerHandle: string; // display only
+  offeredPayoutEur: Eur; // gross, before the platform fee
   message: string;
   status: OfferStatus;
-  createdAt: string;
+  createdAt: IsoDateTime;
 }
 
 export interface LogoDetection {
   label: string;
   isCompetitor: boolean;
-  confidence: number;
-  box2d: [number, number, number, number]; // [ymin, xmin, ymax, xmax] normalized 0..1000
-  screenAreaPct: number;
+  confidence: number; // 0..1
+  box2d: [number, number, number, number]; // [ymin, xmin, ymax, xmax] normalized 0..1000, min < max
+  screenAreaPct: number; // 0..100
 }
 
 export interface AuditedFrame {
@@ -103,7 +147,7 @@ export interface AuditedFrame {
 export interface RuleCheckResult {
   ruleKey: RuleKey;
   label: string;
-  passed: boolean;
+  result: RuleResult;
   evidence: string;
 }
 
@@ -111,73 +155,109 @@ export interface RuleCheckResult {
 export interface Submission {
   id: string;
   campaignId: string;
-  influencerHandle: string;
+  influencerId: string;
+  offerId?: string; // accepted BlindOffer this video fulfils
+  platform: SocialPlatform;
   videoUrl: string;
-  postUrl?: string; // public TikTok/Instagram post, used for metrics
-  caption: string; // checked by rules 1.7 and 1.9
-  submittedAt: string;
+  postUrl?: string; // public TikTok/Instagram post, used for metrics; absent = metrics rule SKIPPED
+  caption: string; // checked by rules 1.4, 1.6, 1.7 and 1.9
+  submittedAt: IsoDateTime;
   status: AuditStatus;
 }
 
+export interface PostMetrics {
+  views: number | null; // null = unknown (raw upload, no public post yet)
+  likes: number | null; // null = hidden by the creator (Instagram returns -1)
+  comments: number | null;
+  durationSec: number;
+  engagementRatio: number | null; // null when views is null or 0; uses comments only when likes are hidden
+  fraudSuspected: boolean;
+}
+
+// Decision: any FAILED → REJECTED; otherwise any ERROR → NEEDS_REVIEW; otherwise VERIFIED.
 export interface AuditScorecard {
   submissionId: string;
   campaignId: string;
-  influencerHandle: string;
+  influencerId: string;
+  influencerHandle: string; // display only
+  platform: SocialPlatform;
   videoUrl: string;
   caption: string;
   status: AuditStatus;
   pipelineMode: PipelineMode;
-  metrics: {
-    views: number;
-    likes: number;
-    comments: number;
-    durationSec: number;
-    engagementRatio: number;
-    fraudSuspected: boolean;
-  };
+  metrics: PostMetrics;
   transcript: string;
-  sentiment: 'POSITIVE' | 'NEUTRAL' | 'NEGATIVE';
+  sentiment: Sentiment;
   ruleChecks: RuleCheckResult[];
   auditedFrames: AuditedFrame[];
   avgLogoAreaPct: number;
-  emvEur: number;
-  payoutReleasedEur: number;
+  emvEur: Eur; // views/1000 × CPM (€6 TikTok, €9 Instagram) + likes × €0.10 + comments × €1.00
+  payoutGrossEur: Eur; // taken from escrow; 0 unless VERIFIED and budget remained
+  feeEur: Eur; // platform commission, charged only on a released payout
+  payoutReleasedEur: Eur; // net to the influencer = payoutGrossEur − feeEur
   auditCostUsd: number;
   latencyMs: number;
+  auditedAt: IsoDateTime;
+}
+
+// Source recording uploaded for clipping (Pillar I).
+export interface Footage {
+  id: string;
+  campaignId: string;
+  videoUrl: string;
+  durationSec: number;
+  uploadedAt: IsoDateTime;
 }
 
 export interface EventClip {
   id: string;
   campaignId: string;
+  footageId: string;
   title: string;
-  reasonTag: 'CROWD_PEAK' | 'SPONSOR_VISIBLE' | 'CHORUS_DROP' | 'FIREWORKS';
-  startSec: number;
+  mode: ClipMode;
+  reasonTag: ClipReasonTag;
+  startSec: number; // in the footage; endSec − startSec is 7..15
   endSec: number;
+  hookText?: string; // opening text overlay for the first seconds; editable before export
+  aspectRatio: AspectRatio;
+  reframe: ReframeMethod;
   clipUrl: string;
 }
 
+// An existing post that already promotes the brand (Pillar II popular clips check), found for one campaign.
 export interface OrganicLead {
   id: string;
+  campaignId: string;
   handle: string;
   platform: SocialPlatform;
   videoUrl: string;
   views: number;
-  likes: number;
+  likes: number | null; // null = hidden
   comments: number;
-  estimatedMissedEur: number;
+  ruleChecks: RuleCheckResult[]; // the campaign's rules run on this post
+  estimatedMissedEur: Eur; // EMV of the post, same formula as AuditScorecard.emvEur
   suggestedInviteText: string;
+  foundAt: IsoDateTime;
 }
 
 // Simulated held-funds ledger (Pillar II). One row per money movement; shown in the UI transactions table.
-// LOCK: budget held when the event is created. FEE: platform commission charged on top at creation.
-// RELEASE: payout to an influencer when a submission is VERIFIED (at most one per submission).
-// REFUND: unused budget returned to the brand when the event closes.
+// LOCK: budget paid by the brand and held when the campaign is created.
+// RELEASE: net payout to the influencer when a submission is VERIFIED (at most one per submission).
+// FEE: platform commission on that payout, same submission; only charged when a video is accomplished.
+// REFUND: unused budget returned to the brand when the campaign closes (no fee on it).
 export interface LedgerEntry {
   id: string;
   campaignId: string;
-  submissionId?: string; // RELEASE only
-  influencerHandle?: string; // RELEASE only
+  submissionId?: string; // RELEASE and FEE
+  influencerId?: string; // RELEASE only
   type: LedgerEntryType;
-  amountEur: number;
-  createdAt: string;
+  amountEur: Eur; // > 0
+  createdAt: IsoDateTime;
+}
+
+// Pillar III suggestion results (see api.md).
+export interface SuggestedInfluencer {
+  influencer: Influencer;
+  score: number; // 0..1
+  reasons: string[]; // e.g. ["3 of 4 tags", "Bucharest", "6.1% engagement"]
 }

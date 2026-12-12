@@ -9,8 +9,8 @@ See [Root Status](../../STATUS.md), [Requirements](../pillar-2-verification-escr
 | Requirements | Drafted | Nine rules mapped to `CampaignRules` and fixed `ruleKey`s; submission flow, held funds, popular clips check, zonal popularity, suggest clip. Open decisions listed in the requirements. |
 | Metrics and scraping research | First pass complete | [Apify actors, official APIs, zonal data](metrics-and-scraping.md). Next: confirm Instagram reel view counts and single-URL latency on real posts. |
 | Content checks research | First pass complete | [Transcript, logos, sentiment, safety, cost per audit](content-checks.md). Next: test 10 labelled clips. |
-| Held funds and payouts | Hackathon design agreed | [Atomic ledger: LOCK, FEE, RELEASE, REFUND](escrow-and-payouts.md#hackathon-implementation); `LedgerEntry` and `walletBalanceEur` in contracts. Next: build in `apps/api`. Stripe Connect stays post-hackathon. |
-| Contract gaps | Applied | `Submission` with caption, `targetProductName`, fixed `RuleKey`s, 9 rules in the mock, Python parity. |
+| Held funds and payouts | Hackathon design agreed | [Atomic ledger](escrow-and-payouts.md#hackathon-implementation): brand pays a fixed budget, fee taken only from paid videos. Next: build in `apps/api`. Stripe Connect stays post-hackathon. |
+| Contracts and routes | Applied | Rule results (`PASSED/FAILED/SKIPPED/ERROR`), `NEEDS_REVIEW`, nullable metrics, Decimal money, validators; routes in `contracts/api.md`. |
 | `apps/api` and `services/ai-worker` implementation | Not started | Audit endpoint, ledger and mock fallback still to build. |
 
 ## Activity Log
@@ -20,3 +20,5 @@ See [Root Status](../../STATUS.md), [Requirements](../pillar-2-verification-escr
 - [2026-12-12 11:30] [@david] Stripe says it does not provide escrow; use "held funds" or "pay on verification" in the product and pitch.
 - [2026-12-12 11:54] [@david] Applied the contract fixes to `contracts/`: caption input for rules 1.7 and 1.9, product name for 1.3, the nine `RuleKey`s, and Python types for every TypeScript interface. `mock-audit.json` validates with nine rule results.
 - [2026-12-12 12:01] [@david] Adopted the team's simple held-funds ledger: no payment provider, atomic DB transaction on `VERIFIED`. Adjusted: commission charged on top at creation (`FEE`, `PLATFORM_FEE_PCT`), double payment prevented by a conditional update plus a unique `RELEASE` per submission instead of a new `PAID` status, UI says "held" not "escrow".
+- [2026-12-12 12:30] [@david] Review fixes applied: rule results can be skipped or errored; the views rule no longer rejects every fresh upload; fee only on paid videos (brand pays a fixed budget); offer price and per-influencer limit on payout; `blockNegativeSentiment` replaces `requirePositiveSentiment`; `targetAudioTrack` removed (not in the P II sheet, no rule); mock EMV recomputed (€1,058.20 on TikTok).
+- [2026-12-12 12:30] [@david] Remember later: brand subscription plans and the Pro limit have no data; repo setup (README, package manifests, seed data, dev script) still to do.

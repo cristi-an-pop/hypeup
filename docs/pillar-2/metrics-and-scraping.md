@@ -21,8 +21,8 @@ Apify publishes no latency figures. Expect a single-URL run to take tens of seco
 ### Computing the engagement ratio
 
 - TikTok: (`diggCount` + `commentCount`) / `playCount`.
-- Instagram reel: (`likesCount` + `commentsCount`) / `videoPlayCount`. Treat `likesCount = -1` as "likes hidden" and decide whether the rule then uses comments only or is skipped.
-- Views measured minutes after posting are close to zero. The payout rule needs a measurement delay (open decision in the requirements).
+- Instagram reel: (`likesCount` + `commentsCount`) / `videoPlayCount`. `likesCount = -1` means likes are hidden: store `null` and use comments only.
+- Views measured minutes after posting are close to zero. For the hackathon the metrics rule is `SKIPPED` without a public post, and re-checking views days later is post-hackathon (see the requirements).
 
 ## Zonal popularity
 
