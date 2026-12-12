@@ -1,0 +1,114 @@
+import type {
+  BlindOffer, Campaign, CampaignRules, ClipMode, EventClip, Footage, AuditScorecard, Influencer, LedgerEntry,
+  SocialPlatform, Submission, SuggestedInfluencer, Tag, User,
+} from "@contracts/types";
+import { ApiError } from "./errors";
+import { MockApi } from "./mock";
+
+export type NewCampaign = Pick<Campaign, "title" | "description" | "websiteUrl" | "targetAudience" | "tags" | "maxVideos"
+  | "maxVideosPerInfluencer" | "payoutPerVideoEur" | "endsAt"> & { rules: CampaignRules };
+export type NewSubmission = { campaignId: string; platform: SocialPlatform; caption: string; postUrl?: string; offerId?: string };
+export type NewOffer = { campaignId: string; influencerId: string; offeredPayoutEur: number; message: string };
+
+/** Every screen talks to this. Routes: contracts/api.md. */
+export interface Api {
+  login(userId: string): Promise<{ token: string; user: User }>;
+  me(): Promise<{ user: User; influencer?: Influencer }>;
+  suggestTags(input: { title: string; description: string; targetAudience?: string }): Promise<Tag[]>;
+  createCampaign(logo: File, data: NewCampaign): Promise<Campaign>;
+  campaigns(mine?: boolean): Promise<Campaign[]>;
+  campaign(id: string): Promise<Campaign>;
+  topUp(id: string, amountEur: number, addVideos?: number): Promise<Campaign>;
+  suggestedInfluencers(campaignId: string): Promise<SuggestedInfluencer[]>;
+  influencers(): Promise<Influencer[]>;
+  sendOffer(offer: NewOffer): Promise<BlindOffer>;
+  offers(campaignId?: string): Promise<BlindOffer[]>;
+  answerOffer(id: string, answer: "accept" | "decline"): Promise<BlindOffer>;
+  submit(video: File, data: NewSubmission): Promise<Submission>;
+  submission(id: string): Promise<Submission>;
+  /** null until the audit finishes. */
+  scorecard(submissionId: string): Promise<AuditScorecard | null>;
+  recheckViews(submissionId: string): Promise<Submission>;
+  submissions(campaignId: string): Promise<Submission[]>;
+  ledger(campaignId: string): Promise<LedgerEntry[]>;
+  myLedger(): Promise<LedgerEntry[]>;
+  uploadFootage(campaignId: string, video: File): Promise<Footage>;
+  makeClips(footageId: string, mode: ClipMode): Promise<EventClip[]>;
+  clips(campaignId: string): Promise<EventClip[]>;
+  editClip(id: string, change: { hookText: string }): Promise<EventClip>;
+}
+
+const BASE = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
+// Offline demo data unless the api is switched on explicitly.
+export const isMock = process.env.NEXT_PUBLIC_USE_MOCK !== "false";
+
+// sessionStorage: a brand tab and an influencer tab can stay signed in side by side.
+const SESSION = "hypeup-session";
+export type Session = { token: string; user: User };
+export function readSession(): Session | null {
+  try { return JSON.parse(sessionStorage.getItem(SESSION) ?? "null"); } catch { return null; }
+}
+export const writeSession = (session: Session) => sessionStorage.setItem(SESSION, JSON.stringify(session));
+
+/** Files served by the api come back as /media/... paths. */
+export const serverUrl = (url: string) => url.startsWith("/media/") ? BASE + url : url;
+
+async function call<T>(method: string, path: string, body?: object | FormData): Promise<T> {
+  const token = readSession()?.token;
+  const form = body instanceof FormData;
+  let response: Response;
+  try {
+    response = await fetch(BASE + path, {
+      method,
+      headers: { ...(token && { Authorization: `Bearer ${token}` }), ...(body && !form && { "Content-Type": "application/json" }) },
+      body: form ? body : body && JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, "OFFLINE", "Can’t reach the HypeUp server. Check that it’s running, then try again.");
+  }
+  const reply = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = reply?.error;
+    throw new ApiError(response.status, error?.code ?? "HTTP_ERROR", error?.message ?? `The server answered with an error (${response.status}).`, error?.details);
+  }
+  return reply as T;
+}
+
+const id = encodeURIComponent;
+function upload(field: string, file: File, data?: object) {
+  const form = new FormData();
+  form.set(field, file);
+  if (data) form.set("data", JSON.stringify(data));
+  return form;
+}
+
+const httpApi: Api = {
+  login: userId => call("POST", "/auth/login", { userId }),
+  me: () => call("GET", "/me"),
+  suggestTags: async input => (await call<{ tags: Tag[] }>("POST", "/suggestions/tags", input)).tags,
+  createCampaign: (logo, data) => call("POST", "/campaigns", upload("logo", logo, data)),
+  campaigns: mine => call("GET", mine ? "/campaigns?mine=true" : "/campaigns"),
+  campaign: key => call("GET", `/campaigns/${id(key)}`),
+  topUp: (key, amountEur, addVideos) => call("POST", `/campaigns/${id(key)}/top-up`, { amountEur, ...(addVideos && { addVideos }) }),
+  suggestedInfluencers: key => call("GET", `/campaigns/${id(key)}/suggested-influencers`),
+  influencers: () => call("GET", "/influencers"),
+  sendOffer: offer => call("POST", "/offers", offer),
+  offers: key => call("GET", key ? `/offers?campaignId=${id(key)}` : "/offers"),
+  answerOffer: (key, answer) => call("POST", `/offers/${id(key)}/${answer}`),
+  submit: (video, data) => call("POST", "/submissions", upload("video", video, data)),
+  submission: key => call("GET", `/submissions/${id(key)}`),
+  scorecard: key => call<AuditScorecard>("GET", `/submissions/${id(key)}/scorecard`).catch(error => {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }),
+  recheckViews: key => call("POST", `/submissions/${id(key)}/recheck-metrics`),
+  submissions: key => call("GET", `/campaigns/${id(key)}/submissions`),
+  ledger: key => call("GET", `/campaigns/${id(key)}/ledger`),
+  myLedger: () => call("GET", "/influencers/me/ledger"),
+  uploadFootage: (key, video) => call("POST", `/campaigns/${id(key)}/footage`, upload("video", video)),
+  makeClips: (key, mode) => call("POST", `/footage/${id(key)}/clips`, { mode }),
+  clips: key => call("GET", `/campaigns/${id(key)}/clips`),
+  editClip: (key, change) => call("PATCH", `/clips/${id(key)}`, change),
+};
+
+export const api: Api = isMock ? new MockApi(() => readSession()?.token) : httpApi;

@@ -1,0 +1,5 @@
+next-env.d.ts
+*.tsbuildinfo
+.next-*/
+# Offline demo media (made-up brand, generated footage). The root .gitignore skips every .mp4.
+!public/demo/*.mp4

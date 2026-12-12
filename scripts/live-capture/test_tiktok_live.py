@@ -21,10 +21,11 @@ LIVE_LINK = re.compile(r"https://(?:www\.)?tiktok\.com/@([\w.-]+)/live/?(?:\?.*)
 
 def find_stream(username):
     started = time.monotonic()
+    # stdin is closed for every helper: on Windows they hang if live_to_event.py is waiting on the same pipe.
     result = subprocess.run([
         sys.executable, "-m", "yt_dlp", "--ignore-config", "--socket-timeout", "12", "--retries", "1",
         "--dump-single-json", f"https://www.tiktok.com/@{username}/live",
-    ], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    ], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", timeout=60)
     if result.returncode:
         raise SystemExit((result.stderr.strip().splitlines() or ["yt-dlp found no stream."])[-1])
     info = json.loads(result.stdout)

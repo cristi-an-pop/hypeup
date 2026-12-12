@@ -1,0 +1,73 @@
+# Integrating with the web app
+
+> [2026-12-12 15:04] [@dorianpop1512@gmail.com] What the web app (`apps/web`, port 3000) expects from David's api and Cristian's ai-worker, and what is still open. Written against `main` with the api bug review (`2e3b7b7`). Routes: `contracts/api.md`. Api details: `apps/api/SKILLS.md`. Owner: Dorian.
+
+## Run all three together
+
+[2026-12-12 15:04] [@dorianpop1512@gmail.com] Set `NEXT_PUBLIC_USE_MOCK=false` in the root `.env`, or the web app stays in its offline mode and never calls you. Unzip `docs/pillar-1/stage-rehearsal.zip` into `uploads/demo/`.
+
+```sh
+scripts/dev.sh              # Mac/Linux: api 8000, worker 8001, web 3000
+cd apps/web && npm install  # once
+```
+
+[2026-12-12 15:04] [@dorianpop1512@gmail.com] On Windows, `dev.sh` doesn't find the Python environments. From the repo root in PowerShell, one terminal each, using a Python with both `requirements.txt` installed:
+
+```powershell
+$env:PYTHONPATH=".;apps/api"; python -m uvicorn --factory hypeup_api.main:create_app --port 8000
+$env:MOCK_AI="true"; python -m uvicorn --app-dir services/ai-worker main:app --port 8001
+npm --prefix apps/web run dev
+```
+
+## How it fits together
+
+| From | To | For |
+| --- | --- | --- |
+| Browser | api 8000 | Everything in `contracts/api.md`. All calls are in `lib/api.ts` |
+| Browser | web server 3000, `/live` and `/live/phrase` | Start, stop and follow a live; find a phrase in a camera part |
+| Web server | `scripts/live-capture/` | Records TikTok (yt-dlp, FFmpeg) and listens for the phrase (Deepgram, paid) |
+| Those scripts | api 8000 | Normal footage and clip routes, as the brand |
+| api | ai-worker 8001 | Audits and clips. The web app never calls the worker directly |
+
+## David: what the web app relies on
+
+[2026-12-12 15:04] [@dorianpop1512@gmail.com] Please tell me before changing any of these:
+
+| Where | What |
+| --- | --- |
+| Errors | `error.message` is shown to people as it is. The web app branches on `BUDGET_EXHAUSTED` (with `details.freeEur` and `details.neededEur`) and on status 401 and 404 |
+| `GET /submissions/{id}/scorecard` | 404 means "not ready yet" |
+| `GET /campaigns/{id}/clips` | Oldest first. The web app puts the newest footage on top, so live clips appear first |
+| Fallback clips | Their `clipUrl` starts with `/media/demo/`. That is how the live box knows they are samples and says so |
+| Polling | Event page and clips every 2.5-3 s, wallet 3 s, offers 4 s |
+| Accounts on the landing page | `usr_brand_volt`, `usr_inf_andrei`, `usr_inf_ioana` |
+| Live clips | Each 30 s window is a separate `POST /campaigns/{id}/footage`, then `POST /footage/{id}/clips`. With a phrase: one 10 s footage per time it was said, `maxClips: 1`, then `PATCH /clips/{id}` to set the hook |
+
+[2026-12-12 15:04] [@dorianpop1512@gmail.com] Needed from the api:
+
+1. **A route that lists an influencer's own submissions**, for example `GET /influencers/me/submissions` → `Submission[]`. "My videos" now only knows videos sent from the same browser, plus paid ones.
+2. `test_clips_from_worker_and_hook_edit` fails on Windows: it expects `demo/volt.png`, but the path has a backslash. Only the test is wrong.
+
+## Cristian: what the web app relies on
+
+| Route | What |
+| --- | --- |
+| `/clips` | Must accept short footage: 30 s windows, a last window from 7 s, and 10 s phrase cuts. For a 10 s cut, return **one clip with the whole cut**, or the phrase can be lost |
+| `/clips` | Real clips go under `uploads/clips/`, never `uploads/demo/`, or the web app labels them as samples |
+| `/clips` | `title`, `reasonTag` and `hookText` are shown as they are. `reasonTag` must be one from `contracts/types.ts` |
+| `/render-clip` | Runs right after `/clips` for every phrase clip, so its time adds to the wait. Give the new file a new name, as you do now |
+| `/audit` | Every `ruleChecks[].evidence` is shown to people, so keep it a short sentence. `auditedFrames[].imageUrl` must be a file under `/media/`; boxes are `[ymin, xmin, ymax, xmax]` on 0-1000. A missing image shows a placeholder |
+
+[2026-12-12 15:04] [@dorianpop1512@gmail.com] Good to know:
+
+1. **Phrase detection already exists** in `scripts/live-capture/phrase.py` (Deepgram nova-3, `ro`, tolerant of small mistakes and missing diacritics). If you build phrase clips from the transcript in the worker, let's use one of the two. The worker is the better place in the long run, but `/clips` would need a `phrase` field agreed in `contracts/`.
+2. With `MOCK_AI=true`, clips are really cut, but tags and titles are generic, for example "Fireworks" on a webcam video. Run one live with `MOCK_AI=false` before the demo. It makes paid calls, so agree on it first.
+
+## Web side, still open
+
+- [2026-12-12 15:04] [@dorianpop1512@gmail.com] Approve and Reject buttons for `NEEDS_REVIEW`, using `POST /submissions/{id}/review`.
+- [2026-12-12 15:04] [@dorianpop1512@gmail.com] A real TikTok Live from our own phone (L1, L3). So far only a recorded video and a simulated camera have gone through.
+
+## Check it works together
+
+[2026-12-12 15:04] [@dorianpop1512@gmail.com] Sign in as VOLT, create an event, send Andrei an offer. In a second tab, accept as Andrei and send the sample video with `#VOLT #ad`: it should end in "Verified and paid" with €90. Then, in the event's Clips tab, run **Camera test** for 10 seconds and get one clip.

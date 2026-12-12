@@ -1,0 +1,106 @@
+"use client";
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import type { Campaign } from "@contracts/types";
+import { isMock } from "@/lib/api";
+import { clock } from "@/lib/format";
+import { useAction, useLoad } from "@/lib/hooks";
+import { isActive, tiktokLive, useCamera, type LiveStatus } from "@/lib/live";
+
+type Source = "TIKTOK" | "CAMERA";
+
+/** Connects a running live to the event. Its clips show up in the list below while it is still on. */
+export function LivePanel({ event }: { event: Campaign }) {
+  const [source, setSource] = useState<Source>(isMock ? "CAMERA" : "TIKTOK");
+  const [allowed, setAllowed] = useState(false);
+  const [phrase, setPhrase] = useState("");
+  const { busy, message, run } = useAction();
+  const camera = useCamera(event.id);
+  const { data: tiktok, reload } = useLoad(() => isMock ? Promise.resolve(null) : tiktokLive.status(event.id), event.id, isMock ? 0 : 2000);
+  const active = isActive(camera.status) ? "CAMERA" : isActive(tiktok) ? "TIKTOK" : null;
+
+  function connect(submit: FormEvent<HTMLFormElement>) {
+    submit.preventDefault();
+    const form = new FormData(submit.currentTarget);
+    const said = String(form.get("phrase") ?? "").trim();
+    setPhrase(said);
+    if (source === "CAMERA") { camera.start(said); return; }
+    run(async () => { await tiktokLive.start(event.id, String(form.get("link")).trim(), said); await reload(); });
+  }
+
+  if (active === "CAMERA") return <LiveNow status={camera.status!} name="your camera" stream={camera.stream} phrase={phrase} onStop={camera.stop} />;
+  if (active === "TIKTOK") return <LiveNow status={tiktok!} name={tiktok!.link?.match(/@[\w.-]+/)?.[0] ?? "TikTok"} busy={busy} message={message} phrase={phrase}
+    onStop={() => run(async () => { await tiktokLive.stop(event.id); await reload(); })} />;
+
+  const last = source === "CAMERA" ? camera.status : tiktok;
+  return <form className="panel stack" onSubmit={connect}>
+    <h2>Connect a live</h2>
+    <div className="choice" role="radiogroup" aria-label="Where the live comes from">
+      <label><input type="radio" name="source" checked={source === "TIKTOK"} disabled={isMock} onChange={() => setSource("TIKTOK")} />TikTok Live
+        <small>{isMock ? "Needs the HypeUp server, so it’s off in demo mode" : "From the link of a live that’s on now"}</small></label>
+      <label><input type="radio" name="source" checked={source === "CAMERA"} onChange={() => setSource("CAMERA")} />Camera test
+        <small>This computer’s camera and microphone, without TikTok</small></label>
+    </div>
+    {source === "TIKTOK" && <>
+      <label>Link to the live<input type="url" name="link" required placeholder="https://www.tiktok.com/@you/live" pattern="https://(www\.)?tiktok\.com/@[\w.\-]+/live/?(\?.*)?" title="A link like https://www.tiktok.com/@you/live" /></label>
+      <label className="check"><input type="checkbox" required checked={allowed} onChange={change => setAllowed(change.target.checked)} />This is my live, or its owner agreed to the recording</label>
+    </>}
+    {!isMock && <label><span>Clip when someone says <small>optional, in Romanian</small></span>
+      <input name="phrase" defaultValue={phrase} minLength={3} maxLength={120} placeholder="energie toată noaptea" />
+      <small>Only those moments become clips. The sound goes to Deepgram to find the phrase. Leave it empty to clip the loudest moments.</small></label>}
+    <div className="row">
+      <button className="button primary" disabled={busy}>{busy ? "Connecting…" : source === "CAMERA" ? "Start camera" : "Connect live"}</button>
+      <span className="muted">{source === "CAMERA" ? "Keep this page open while you film. Clips come every 30 seconds." : "Clips come about every 30 seconds, for up to 30 minutes."}</span>
+    </div>
+    {message && <p className="error" role="alert">{message}</p>}
+    {last && <Result status={last} />}
+  </form>;
+}
+
+const made = (clips: number) => clips === 1 ? "1 clip" : `${clips} clips`;
+
+function Samples({ status }: { status: LiveStatus }) {
+  if (!status.samples) return null;
+  return <div className="notice" role="status"><span><strong>{made(status.samples)} below {status.samples === 1 ? "is a sample" : "are samples"}, not from this live</strong>
+    {isMock ? "Demo mode can’t cut your video." : "The clip service is off or couldn’t cut this video."}</span></div>;
+}
+
+function Result({ status }: { status: LiveStatus }) {
+  if (status.state === "failed") return <p className="error" role="alert">{status.problem ?? "The recording stopped unexpectedly."}</p>;
+  return <>
+    <p role="status">The live ended. {status.clips ? `${made(status.clips)} made, see below.` : "No clips came from it."}</p>
+    {status.failures > 0 && <p className="error">Some parts couldn’t be turned into clips. {status.problem}</p>}
+    <Samples status={status} />
+  </>;
+}
+
+const STATE = { connecting: "Connecting to", recording: "Recording", finishing: "Finishing", done: "", failed: "" };
+
+function LiveNow({ status, name, stream, phrase, busy = false, message, onStop }: {
+  status: LiveStatus; name: string; phrase?: string; stream?: MediaStream | null; busy?: boolean; message?: string; onStop: () => void;
+}) {
+  const preview = useRef<HTMLVideoElement>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { if (preview.current) preview.current.srcObject = stream ?? null; }, [stream]);
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
+  const finishing = status.state === "finishing";
+  return <section className="panel stack">
+    <div className={stream ? "live-now with-camera" : "live-now"}>
+      {stream && <video ref={preview} autoPlay muted playsInline aria-label="Camera preview" />}
+      <div className="stack">
+        <div className="row">{status.state === "recording" ? <span className="live-dot" aria-hidden /> : <span className="spinner" aria-hidden />}
+          <h2 role="status">{STATE[status.state]} {name}</h2></div>
+        <div className="figures">
+          {!finishing && <div className="figure"><strong>{clock(Math.max(0, Math.floor((now - Date.parse(status.startedAt)) / 1000)))}</strong><span>since it started</span></div>}
+          <div className="figure"><strong>{status.clips}</strong><span>{status.clips === 1 ? "clip so far" : "clips so far"}</span></div>
+        </div>
+        <p className="muted">{finishing ? "Turning the last part into clips…" : status.clips ? "New clips show up below on their own." : phrase ? "Say it, and the clip shows up below within about a minute." : "The first clips come after about 30 seconds."}</p>
+        {phrase && !finishing && <p>Listening for “{phrase}”</p>}
+        {status.failures > 0 && <p className="error" role="alert">Part of the live couldn’t be turned into clips. {status.problem}</p>}
+        {message && <p className="error" role="alert">{message}</p>}
+        {!finishing && <div className="row"><button type="button" className="button" disabled={busy} onClick={onStop}>Stop</button></div>}
+      </div>
+    </div>
+    <Samples status={status} />
+  </section>;
+}

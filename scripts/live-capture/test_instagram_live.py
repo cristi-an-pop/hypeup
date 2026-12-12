@@ -78,26 +78,38 @@ def inspect_manifest(url, folder):
 
 def duration(path):
     result = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type",
-                             "-of", "json", str(path)], capture_output=True, text=True, timeout=20)
+                             "-of", "json", str(path)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
     info = json.loads(result.stdout or "{}")
     kinds = {stream["codec_type"] for stream in info.get("streams", [])}
     return float(info.get("format", {}).get("duration", 0)), kinds
 
 
-def capture(url, folder, seconds):
-    """Cut the live into segments, the way the analysis pipeline would consume it."""
+def finish(process):
+    """Ask FFmpeg to stop, so the piece it is writing stays playable."""
+    try:
+        process.communicate(b"q", timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def capture(url, folder, seconds, stop=None):
+    """Cut the live into segments, the way the analysis pipeline would consume it. `stop` is an optional threading.Event."""
     log = (folder / "ffmpeg.log").open("w", encoding="utf-8")
     started = time.monotonic()
     process = subprocess.Popen([
-        "ffmpeg", "-nostdin", "-v", "warning", "-y", "-protocol_whitelist", "https,tls,tcp,crypto",
+        "ffmpeg", "-v", "warning", "-y", "-protocol_whitelist", "https,tls,tcp,crypto",
         "-i", url, "-t", str(seconds), "-c", "copy", "-f", "segment", "-segment_time", str(SEGMENT_SECONDS),
         "-reset_timestamps", "1", str(folder / "segment-%03d.mp4"),
-    ], stdout=subprocess.DEVNULL, stderr=log)
+    ], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
     arrivals = []
     reason = "finished"
     try:
         while process.poll() is None:
             elapsed = time.monotonic() - started
+            if stop and stop.is_set():
+                reason = "stopped"
+                finish(process)
+                break
             while len(list(folder.glob("segment-*.mp4"))) > len(arrivals):
                 arrivals.append(elapsed)
                 print(f"  segment {len(arrivals)} opened at {elapsed:.0f}s", flush=True)

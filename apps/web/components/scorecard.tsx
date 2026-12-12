@@ -1,0 +1,113 @@
+"use client";
+
+import { useState } from "react";
+import { CheckCircle, CircleDashed, CircleNotch, Clock, MinusCircle, Warning, XCircle } from "@phosphor-icons/react";
+import { RULE_KEYS, type AccountRole, type AuditedFrame, type AuditScorecard, type Submission } from "@contracts/types";
+import { api, isMock } from "@/lib/api";
+import { clock, count, eur, isChecking, percent, PLATFORM, RULE_NAMES, RULE_RESULT, submissionState } from "@/lib/format";
+import { useAction, useLoad } from "@/lib/hooks";
+import { Badge, Picture, Video, Waiting } from "./ui";
+
+const ICON = { PASSED: CheckCircle, FAILED: XCircle, SKIPPED: MinusCircle, WAITING: Clock, ERROR: Warning };
+const VERDICT = { good: CheckCircle, bad: XCircle, wait: Clock, busy: CircleNotch, muted: MinusCircle };
+
+export function SubmissionScreen({ id, viewer }: { id: string; viewer: AccountRole }) {
+  // Remembers whether the check was seen running, so only a fresh result plays the reveal.
+  const [watched, setWatched] = useState(false);
+  const { data, error, reload } = useLoad(async () => {
+    const submission = await api.submission(id);
+    if (isChecking(submission.status)) setWatched(true);
+    return { submission, card: await api.scorecard(id) };
+  }, id, 2000);
+  if (!data) return <Waiting error={error} retry={reload} />;
+  const { submission, card } = data;
+  return <div className="stack">
+    {error && <p className="error" role="status">{error}</p>}
+    <Verdict submission={submission} card={card} viewer={viewer} onChange={reload} />
+    <div className="split">
+      <section className="panel stack">
+        <div className="between"><h2>Rule check</h2>{isMock && <span className="muted">Demo: speech, logo and view results are samples</span>}</div>
+        <Checks card={card} reveal={watched} />
+      </section>
+      <div className="stack">
+        <section className="panel stack">
+          <Video url={submission.videoUrl} label="Submitted video" />
+          <p className="prose">{submission.caption}</p>
+          <p className="row muted">{PLATFORM[submission.platform]}{submission.postUrl && /^https?:/.test(submission.postUrl)
+            && <a className="text-button" href={submission.postUrl} target="_blank" rel="noreferrer">Open the post</a>}</p>
+        </section>
+        {card && <Evidence card={card} />}
+      </div>
+    </div>
+  </div>;
+}
+
+function Verdict({ submission, card, viewer, onChange }: { submission: Submission; card: AuditScorecard | null; viewer: AccountRole; onChange: () => void }) {
+  const state = submissionState(submission, viewer);
+  const Icon = VERDICT[state.tone];
+  return <section className="panel stack" aria-live="polite">
+    <div className="between" style={{ flexWrap: "wrap" }}>
+      <div className={`verdict ${state.tone}`}>
+        <Icon size={46} weight={state.tone === "busy" ? "bold" : "fill"} aria-hidden />
+        <div><h2>{state.label}</h2><p className="muted">{state.hint}</p></div>
+      </div>
+      {viewer === "BRAND" && submission.status === "AWAITING_METRICS" && <RecheckViews id={submission.id} onDone={onChange} />}
+    </div>
+    {submission.payoutStatus === "PAID" && card && card.payoutGrossEur > 0 && <div className="payout">
+      <div className="figure"><strong>{eur(card.payoutReleasedEur)}</strong><span>{viewer === "BRAND" ? "paid to the influencer" : "added to your wallet"}</span></div>
+      <p className="muted">{eur(card.payoutGrossEur)} price − {eur(card.feeEur)} HypeUp fee</p>
+    </div>}
+  </section>;
+}
+
+export function RecheckViews({ id, onDone }: { id: string; onDone: () => void }) {
+  const { busy, message, run } = useAction();
+  return <div className="stack tight">
+    <button className="button" disabled={busy} onClick={() => run(async () => { await api.recheckViews(id); onDone(); })}>{busy ? "Checking…" : "Re-check views"}</button>
+    {message && <p className="error" role="alert">{message}</p>}
+  </div>;
+}
+
+function Checks({ card, reveal }: { card: AuditScorecard | null; reveal: boolean }) {
+  return <ul className={card && reveal ? "check-list reveal" : "check-list"}>{RULE_KEYS.map((key, i) => {
+    const check = card?.ruleChecks.find(row => row.ruleKey === key);
+    const { label, tone } = check ? RULE_RESULT[check.result] : { label: "Checking", tone: "muted" as const };
+    const Icon = check ? ICON[check.result] : CircleDashed;
+    // The key changes with the result, so a row that just arrived plays its entrance.
+    return <li key={`${key} ${check?.result}`} style={{ "--i": i } as React.CSSProperties}>
+      <Icon className={tone} size={21} weight={check ? "fill" : "regular"} aria-hidden />
+      <div><h3>{RULE_NAMES[key]}</h3>{check && <p>{check.evidence}</p>}</div>
+      <span className={`result ${tone}`}>{label}</span>
+    </li>;
+  })}</ul>;
+}
+
+function Evidence({ card }: { card: AuditScorecard }) {
+  const { metrics } = card;
+  return <section className="panel stack">
+    {card.auditedFrames.length > 0 && <>
+      <h2>Frames checked</h2>
+      <div className="frames">{card.auditedFrames.map(frame => <Frame key={frame.timestampSec} frame={frame} />)}</div>
+    </>}
+    {metrics.views !== null && <dl className="figures">
+      <div className="figure"><strong>{count(metrics.views)}</strong><span>views</span></div>
+      {metrics.engagementRatio !== null && <div className="figure"><strong>{percent(metrics.engagementRatio)}</strong><span>engagement</span></div>}
+      <div className="figure"><strong>{eur(card.emvEur)}</strong><span>estimated media value</span></div>
+    </dl>}
+    {metrics.fraudSuspected && <Badge tone="bad">Views look unusual for this engagement</Badge>}
+    {card.transcript && <details open><summary>What was said</summary><p className="prose" lang="ro">{card.transcript}</p></details>}
+  </section>;
+}
+
+function Frame({ frame }: { frame: AuditedFrame }) {
+  const [missing, setMissing] = useState(false);
+  return <figure>
+    <div className={missing ? "frame missing" : "frame"}>
+      {missing ? <span>No image for this frame</span> : <Picture url={frame.imageUrl} alt={`Frame at ${clock(frame.timestampSec)}`} onMissing={() => setMissing(true)} />}
+      {!missing && frame.detections.map(({ label, isCompetitor, box2d: [top, left, bottom, right] }, i) => <span key={i} className={isCompetitor ? "box rival" : "box"} title={label}
+        style={{ top: `${top / 10}%`, left: `${left / 10}%`, width: `${(right - left) / 10}%`, height: `${(bottom - top) / 10}%` }} />)}
+    </div>
+    <figcaption>{clock(frame.timestampSec)} · {frame.detections.length
+      ? frame.detections.map(row => `${row.label}${row.isCompetitor ? " (competitor)" : ""}, ${row.screenAreaPct}%`).join(" · ") : "No logo"}</figcaption>
+  </figure>;
+}

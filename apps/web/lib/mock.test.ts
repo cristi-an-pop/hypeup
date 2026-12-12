@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { CampaignRules } from "@contracts/types";
+import { ApiError } from "./errors";
+import { MockApi } from "./mock";
+
+function demo() {
+  const saved = new Map<string, string>();
+  const state = { user: "usr_brand_volt", now: Date.parse("2026-12-12T18:00:00Z") };
+  const api = new MockApi(() => state.user, () => ({
+    getItem: key => saved.get(key) ?? null, setItem: (key, value) => { saved.set(key, value); }, removeItem: key => { saved.delete(key); },
+  }), () => state.now, async () => {});
+  return { api, as: (user: string) => { state.user = `usr_inf_${user}`; }, pass: (ms: number) => { state.now += ms; } };
+}
+const file = new File(["x"], "x.mp4");
+const rules: CampaignRules = {
+  targetBrandName: "VOLT", minBrandMentions: 1, requireLogoVisibility: true, minLogoAreaPct: 2, blockNegativeSentiment: true, requireCampaignDisclosure: true,
+  bannedCompetitors: [], blockHateSpeech: true, minDurationSec: 7, maxDurationSec: 60, requiredHashtags: ["#VOLT"],
+};
+const event = {
+  title: "Night Stage", description: "", websiteUrl: "https://volt.example", tags: ["music" as const], maxVideos: 3, maxVideosPerInfluencer: 1,
+  payoutPerVideoEur: 100, endsAt: "2026-12-20T18:00:00Z", rules,
+};
+
+test("a verified video pays 90 + 10 from the held budget, once", async () => {
+  const { api, as, pass } = demo();
+  const { id } = await api.createCampaign(file, event);
+  as("andrei");
+  const sent = await api.submit(file, { campaignId: id, platform: "TIKTOK", caption: "Go #volt #ad" });
+  assert.equal(await api.scorecard(sent.id), null);
+  pass(1000);
+  assert.equal((await api.submission(sent.id)).status, "AUDITING");
+  pass(6000);
+  for (let i = 0; i < 2; i++) assert.equal((await api.submission(sent.id)).payoutStatus, "PAID");
+  assert.equal((await api.campaign(id)).escrowRemainingEur, 200);
+  assert.equal((await api.me()).influencer?.walletBalanceEur, 90);
+  assert.deepEqual((await api.ledger(id)).map(row => [row.type, row.amountEur]), [["LOCK", 300], ["RELEASE", 90], ["FEE", 10]]);
+});
+
+test("a missing hashtag or disclosure rejects the video and moves no money", async () => {
+  const { api, as, pass } = demo();
+  const { id } = await api.createCampaign(file, event);
+  as("andrei");
+  const sent = await api.submit(file, { campaignId: id, platform: "TIKTOK", caption: "Great #volta night, #advice" });
+  pass(6000);
+  assert.equal((await api.submission(sent.id)).status, "REJECTED");
+  const failed = (await api.scorecard(sent.id))!.ruleChecks.filter(row => row.result === "FAILED").map(row => row.ruleKey);
+  assert.deepEqual(failed, ["disclosure", "hashtags"]);
+  assert.equal((await api.campaign(id)).escrowRemainingEur, 300);
+});
+
+test("offers hold budget, refuse what doesn't fit, and set the price", async () => {
+  const { api, as, pass } = demo();
+  const { id } = await api.createCampaign(file, event);
+  const offer = await api.sendOffer({ campaignId: id, influencerId: "inf_andrei_tiktok", offeredPayoutEur: 250, message: "" });
+  const tooMuch = { campaignId: id, influencerId: "inf_maria_tiktok", offeredPayoutEur: 120, message: "" };
+  await assert.rejects(api.sendOffer(tooMuch), (error: ApiError) => {
+    assert.equal(error.code, "BUDGET_EXHAUSTED");
+    assert.deepEqual(error.details, { freeEur: 50, neededEur: 120 });
+    return true;
+  });
+  await api.topUp(id, 70);
+  const second = await api.sendOffer(tooMuch);
+  as("maria");
+  await api.answerOffer(second.id, "decline");
+  as("andrei");
+  await api.answerOffer(offer.id, "accept");
+  await api.submit(file, { campaignId: id, platform: "TIKTOK", caption: "#VOLT #ad", offerId: offer.id });
+  await assert.rejects(api.submit(file, { campaignId: id, platform: "TIKTOK", caption: "#VOLT #ad", offerId: offer.id }), { code: "OFFER_USED" });
+  pass(6000);
+  const after = await api.campaign(id);
+  assert.deepEqual([after.escrowRemainingEur, after.committedEur], [120, 0]);
+  assert.equal((await api.me()).influencer?.walletBalanceEur, 225);
+});
+
+test("a video waits for views, then for budget, and a top-up pays the oldest first", async () => {
+  const { api } = demo();
+  await api.recheckViews("sub_maria");
+  assert.equal((await api.submission("sub_maria")).payoutStatus, "AWAITING_BUDGET");
+  await api.topUp("cmp_campus_volt", 80);
+  assert.equal((await api.submission("sub_vlad")).payoutStatus, "PAID");
+  assert.equal((await api.submission("sub_maria")).payoutStatus, "AWAITING_BUDGET");
+  await api.topUp("cmp_campus_volt", 80);
+  assert.equal((await api.submission("sub_maria")).payoutStatus, "PAID");
+});

@@ -1,0 +1,79 @@
+"use client";
+
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { CalendarBlank, EnvelopeSimple, FilmSlate, Plus, Wallet } from "@phosphor-icons/react";
+import type { AccountRole, Influencer, User } from "@contracts/types";
+import { api, isMock, readSession } from "@/lib/api";
+import { ApiError } from "@/lib/errors";
+import { useLoad } from "@/lib/hooks";
+import { MockApi } from "@/lib/mock";
+import { Waiting } from "./ui";
+
+type Account = { user: User; influencer?: Influencer; refresh: () => void };
+const AccountContext = createContext<Account | null>(null);
+export const useAccount = () => useContext(AccountContext)!;
+
+const LINKS = {
+  BRAND: [
+    { href: "/brand", label: "Events", icon: CalendarBlank },
+    { href: "/brand/events/new", label: "New event", icon: Plus },
+  ],
+  INFLUENCER: [
+    { href: "/influencer", label: "Events", icon: CalendarBlank },
+    { href: "/influencer/offers", label: "Offers", icon: EnvelopeSimple },
+    { href: "/influencer/videos", label: "My videos", icon: FilmSlate },
+    { href: "/influencer/wallet", label: "Wallet", icon: Wallet },
+  ],
+};
+
+export function Shell({ role, children }: { role: AccountRole; children: ReactNode }) {
+  const router = useRouter();
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (readSession()?.user.role === role) setReady(true);
+    else router.replace("/#accounts");
+  }, [role, router]);
+  return ready ? <Workspace role={role}>{children}</Workspace> : <Waiting />;
+}
+
+function Workspace({ role, children }: { role: AccountRole; children: ReactNode }) {
+  const path = usePathname();
+  const router = useRouter();
+  const { data: me, error, reload } = useLoad(() => api.me().catch(problem => {
+    // After a data reset the saved sign-in may be gone.
+    if (problem instanceof ApiError && problem.status === 401) router.replace("/#accounts");
+    throw problem;
+  }), "me", 4000);
+  const { data: offers } = useLoad(() => role === "INFLUENCER" ? api.offers() : Promise.resolve([]), `offers ${role} ${path}`, 4000);
+  const waiting = offers?.filter(offer => offer.status === "PENDING").length ?? 0;
+  const links = LINKS[role];
+  // Pages under an event or a video still belong to the first or third link.
+  const current = links.find(link => link.href === path)?.href ?? (path.startsWith("/influencer/videos") ? "/influencer/videos" : links[0].href);
+
+  async function reset() {
+    if (!window.confirm("Put the demo data back to the start? Events, offers and videos added here are removed.")) return;
+    await (api as MockApi).reset();
+    window.location.assign(links[0].href);
+  }
+
+  return <div className="app-shell">
+    <a className="skip" href="#main">Skip to content</a>
+    <aside className="sidebar">
+      <Link className="wordmark" href="/"><img src="/logo.png" alt="HypeUp" width={96} height={32} /></Link>
+      <nav aria-label="Main">{links.map(({ href, label, icon: Icon }) => <Link key={href} href={href} aria-current={current === href ? "page" : undefined}>
+        <Icon size={18} aria-hidden /> {label}
+        {href.endsWith("/offers") && waiting > 0 && <span className="nav-count" aria-label={`${waiting} waiting`}>{waiting}</span>}
+      </Link>)}</nav>
+      <div className="account">
+        <span className="who"><strong>{me?.user.displayName}</strong>{me?.influencer && <span className="muted"> {me.influencer.handle}</span>}</span>
+        {isMock && <button className="text-button quiet" onClick={reset}>Reset demo data</button>}
+        <Link className="text-button" href="/#accounts">Switch account</Link>
+      </div>
+    </aside>
+    <main id="main" tabIndex={-1}>
+      {me ? <AccountContext.Provider value={{ ...me, refresh: reload }}>{children}</AccountContext.Provider> : <Waiting error={error} retry={reload} />}
+    </main>
+  </div>;
+}

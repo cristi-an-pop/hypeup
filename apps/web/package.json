@@ -1,0 +1,28 @@
+{
+  "name": "hypeup-web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "check": "next typegen && tsc --noEmit",
+    "test": "tsx --test lib/mock.test.ts"
+  },
+  "dependencies": {
+    "@phosphor-icons/react": "^2.1.10",
+    "@ybouane/liquidglass": "1.0.3",
+    "next": "15.5.29",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.1.18",
+    "@types/node": "^20.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "tailwindcss": "4.1.18",
+    "tsx": "^4.20.0",
+    "typescript": "^5.8.0"
+  }
+}
