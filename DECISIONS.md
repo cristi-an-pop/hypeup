@@ -18,3 +18,4 @@
 - [2026-12-12 12:30] [@david] Money is `Decimal` in Python (JSON number, 2 decimals); dates are ISO 8601 UTC; `schemas.py` validates rule sets, status vs results, budgets, boxes, clip length. Glossary: "event" in UI = `Campaign` in code; source video = `Footage`. See `contracts/README.md`.
 - [2026-12-12 12:30] [@david] Pillar I: 9:16 reframing back in MVP (`EventClip.aspectRatio/reframe`), 8 reason tags (added `ARTIST_SPEECH`, `ARTIST_MOMENT`, `HUMAN_CONNECTION`, `MEME_POTENTIAL`), `hookText`, `mode`, `footageId`; supersedes the 10:37 "4 reasonTags" scope.
 - [2026-12-12 12:30] [@david] Initial API routes for web ↔ api ↔ ai-worker in `contracts/api.md`.
+- [2026-12-12 12:44] [@david] Pillar I 9:16 reframing is a priority MVP item (built with slicing, before the extra reason tags); corrects the 10:37 scope that moved it post-hackathon.

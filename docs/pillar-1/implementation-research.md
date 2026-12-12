@@ -24,6 +24,7 @@ Start from an uploaded `.mp4` and two modes (**Find Event Highlights** or **Find
    - Measure audio loudness/energy spikes (`ebur128` / `astats`) and scene cuts (`scdet`) to shortlist candidate 15–20s windows.
    - Slice and export up to 3 non-overlapping 7–15s `.mp4` clips matching `EventClip` (`contracts/schemas.py`).
    - Powers the deterministic `MOCK_AI=true` fallback for live stage demos.
+   - **9:16 reframe (priority, MVP):** right after slicing, crop each clip to 9:16 with one static FFmpeg `crop`+`scale` window chosen from sampled frames (subject, logo-aware in sponsor mode, `FIT_BLUR_PAD` when both don't fit, center as fallback); re-check the logo on the exported file. See [requirements](../pillar-1-event-clipping.md) item 3. *([2026-12-12 12:44] [@david] reframing restored to MVP priority.)*
 
 2. **Speech-to-Text (Primary — Deepgram Nova-3, Aligned with `.env.example`):**
    - Native Romanian (`ro`) and automatic language detection (`detect_language=true`) with word-level timestamps and per-second billing (no minimum duration).
@@ -39,7 +40,7 @@ Start from an uploaded `.mp4` and two modes (**Find Event Highlights** or **Find
      - Audio: `240 × 32 = 7,680` input tokens
      - Prompt text: `3,600` input tokens → **`29,280` total input tokens (`$0.0088`)** + **`2,400` output tokens (`$0.0060`)** ≈ **`$0.015`** in Gemini model fees per source hour.
      - *Sensitivity check:* Scanning all 60 minutes continuously at 1 FPS low/medium res consumes `3,600 × (70 + 5 + 32) = 385,200` media input tokens (`~$0.116` input alone).
-   - **Shared Sponsor Logic:** Outputs `0..1000` `[ymin, xmin, ymax, xmax]` logo boxes and `reasonTag` (`CROWD_PEAK`, `SPONSOR_VISIBLE`, `CHORUS_DROP`, `FIREWORKS`).
+   - **Shared Sponsor Logic:** Outputs `0..1000` `[ymin, xmin, ymax, xmax]` logo boxes and `reasonTag` (`CROWD_PEAK`, `SPONSOR_VISIBLE`, `CHORUS_DROP`, `FIREWORKS`, `ARTIST_SPEECH`, `ARTIST_MOMENT`, `HUMAN_CONNECTION`, `MEME_POTENTIAL`). The logo boxes also drive the logo-aware 9:16 crop.
 
 ## Verified Build-vs-Buy Comparison
 
@@ -52,7 +53,7 @@ Start from an uploaded `.mp4` and two modes (**Find Event Highlights** or **Find
 ## Explicitly Rejected / Deprecated Technologies (Do Not Use)
 
 - **Google Cloud Video Intelligence API (Logo Recognition):** Deprecated September 14, 2026; permanent shutdown **September 14, 2027**. Google directs new video workloads to Gemini.
-- **MediaPipe AutoFlip:** Unmaintained legacy C++ pipeline in `google-ai-edge/mediapipe`. Out of MVP scope; use simple FFmpeg crop/scale if reframing is added later.
+- **MediaPipe AutoFlip:** Unmaintained legacy C++ pipeline in `google-ai-edge/mediapipe`. Not used; the MVP reframes with a simple static FFmpeg crop/scale per clip instead.
 - **AudD for Chorus Boundaries:** Enterprise endpoint (`enterprise.audd.io`, billed at 1 request per 12s scanned) returns track metadata and `start_offset`/`end_offset`, not chorus vs. verse structure (which requires separate APIs like Audjust/Audial and breaks on live covers).
 - **TensorFlow Hub (`tfhub.dev`) YAMNet:** Standalone `tfhub.dev` UI was sunset and migrated to Kaggle Models (`google/yamnet`). Unnecessary TensorFlow dependency when FFmpeg loudness spikes + Gemini cover MVP needs.
 - **Peaks.js / MediaMTX / Mux / `mir-aidj/all-in-one`:** Excluded from 24h hackathon scope (no editable timeline or live RTMP/HLS ingest). Note: `mir-aidj/all-in-one` is MIT-licensed code, but carries heavy PyTorch/Demucs/NATTEN dependencies and separate checkpoint license checks.

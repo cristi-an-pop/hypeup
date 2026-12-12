@@ -60,6 +60,7 @@ AI steps are described by capability (vision, transcript, sentiment, safety). Th
 - Instagram OAuth first, then TikTok, to read verified metrics and audience by region.
 - Detailed fraud detection (follower quality, view velocity, comment patterns).
 - Product matching from a reference image.
+- When the brand sets an engagement floor, tell the influencer at submission to keep likes public (or offer another way to read them, such as connecting their account); the hackathon uses comments only when likes are hidden.
 - Re-check metrics after N days before releasing payout.
 - Real held funds through a licensed provider (Stripe Connect separate charges and transfers is the first candidate).
 

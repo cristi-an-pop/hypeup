@@ -13,7 +13,7 @@ See the [implementation research](pillar-1/implementation-research.md) and [Pill
 
 1. **Two selection modes:** Let the user pick **Find Event Highlights** (`HIGHLIGHTS`) or **Find Sponsor Appearances** (`SPONSOR`) for an uploaded `.mp4` recording (`EventClip.mode`).
 2. **Up to 3 timestamped FFmpeg clips (7–15s):** Export up to 3 non-overlapping `.mp4` clips (`startSec`, `endSec`, `clipUrl`) via `services/ai-worker` (`POST /clips`).
-3. **Reframe to 9:16 (`EventClip.aspectRatio`, `EventClip.reframe`):** Every clip is exported vertical by default. Use one static crop window per clip, chosen from sampled frames, so no tracking or panning is needed:
+3. **Reframe to 9:16 — priority (`EventClip.aspectRatio`, `EventClip.reframe`):** Reframing is a core part of the product, not an extra: clips are for TikTok and Reels, so every clip is exported vertical by default. Build it together with slicing (requirement 2), before the extra reason tags. Use one static crop window per clip, chosen from sampled frames, so no tracking or panning is needed:
    - `SUBJECT_CROP`: center the window on the performer or main action found in the sampled frames.
    - `LOGO_AWARE_CROP` (sponsor mode): shift the window so the sponsor's detected box (`LogoDetection.box2d`) stays inside it.
    - `FIT_BLUR_PAD`: when subject and logo cannot both fit, fit the whole frame into 9:16 over a blurred copy of itself.

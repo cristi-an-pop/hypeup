@@ -340,7 +340,10 @@ class EventClip(BaseModel):
     reasonTag: ClipReasonTag
     startSec: Annotated[float, Field(ge=0)]  # in the footage; endSec - startSec is 7..15
     endSec: float
-    hookText: Optional[str] = None  # opening text overlay for the first seconds; editable before export
+    # Hook (P I sheet item 5, "hooks at the beginning"): a short text burned over the first 1-3 s of the clip,
+    # e.g. "Wait for the drop", so viewers stop scrolling. The AI suggests it, the user can edit it
+    # (PATCH /clips/{id} re-renders), FFmpeg drawtext renders it. None = no hook.
+    hookText: Optional[str] = None
     aspectRatio: AspectRatio = "9:16"
     reframe: ReframeMethod
     clipUrl: str
