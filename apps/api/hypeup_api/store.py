@@ -237,6 +237,15 @@ class Store:
             return [self._submission(r) for r in c.execute(
                 "SELECT * FROM submissions WHERE campaign_id = ? ORDER BY submitted_at DESC", (campaign_id,))]
 
+    def influencer_submissions(self, influencer_ids: list[str]) -> list[Submission]:
+        if not influencer_ids:
+            return []
+        marks = ",".join("?" * len(influencer_ids))
+        with self.conn() as c:
+            return [self._submission(r) for r in c.execute(
+                f"SELECT * FROM submissions WHERE influencer_id IN ({marks}) ORDER BY submitted_at DESC, rowid DESC",
+                influencer_ids)]
+
     def set_submission_status(self, submission_id: str, status: str, only_from: tuple[str, ...] | None = None) -> bool:
         """Changes the status; with only_from, only if the current status is one of those. Returns whether it changed."""
         sql, args = "UPDATE submissions SET status = ? WHERE id = ?", [status, submission_id]

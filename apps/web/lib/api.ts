@@ -1,6 +1,6 @@
 import type {
-  BlindOffer, Campaign, CampaignRules, ClipMode, EventClip, Footage, AuditScorecard, Influencer, LedgerEntry,
-  SocialPlatform, Submission, SuggestedInfluencer, Tag, User,
+  BlindOffer, BrandAnalytics, Campaign, CampaignRules, ClipMode, EventClip, Footage, AuditScorecard, Influencer,
+  InfluencerAnalytics, LedgerEntry, SocialPlatform, Submission, SuggestedInfluencer, Tag, User,
 } from "@contracts/types";
 import { ApiError } from "./errors";
 import { MockApi } from "./mock";
@@ -9,6 +9,15 @@ export type NewCampaign = Pick<Campaign, "title" | "description" | "websiteUrl" 
   | "maxVideosPerInfluencer" | "payoutPerVideoEur" | "endsAt"> & { rules: CampaignRules };
 export type NewSubmission = { campaignId: string; platform: SocialPlatform; caption: string; postUrl?: string; offerId?: string };
 export type NewOffer = { campaignId: string; influencerId: string; offeredPayoutEur: number; message: string };
+
+/** Analytics filters: a period of 7, 30 or 90 days (absent = all time) and one event (absent = all events). */
+export type AnalyticsFilter = { days?: 7 | 30 | 90; campaignId?: string };
+const query = (filter?: AnalyticsFilter) => {
+  const params = new URLSearchParams();
+  if (filter?.days) params.set("days", String(filter.days));
+  if (filter?.campaignId) params.set("campaignId", filter.campaignId);
+  return params.size ? `?${params}` : "";
+};
 
 /** Every screen talks to this. Routes: contracts/api.md. */
 export interface Api {
@@ -36,6 +45,10 @@ export interface Api {
   submissions(campaignId: string): Promise<Submission[]>;
   ledger(campaignId: string): Promise<LedgerEntry[]>;
   myLedger(): Promise<LedgerEntry[]>;
+  /** Influencer: every video they sent, to any event, newest first. */
+  mySubmissions(): Promise<Submission[]>;
+  brandAnalytics(filter?: AnalyticsFilter): Promise<BrandAnalytics>;
+  influencerAnalytics(filter?: AnalyticsFilter): Promise<InfluencerAnalytics>;
   uploadFootage(campaignId: string, video: File): Promise<Footage>;
   makeClips(footageId: string, mode: ClipMode): Promise<EventClip[]>;
   clips(campaignId: string): Promise<EventClip[]>;
@@ -117,6 +130,9 @@ const httpApi: Api = {
   submissions: key => call("GET", `/campaigns/${id(key)}/submissions`),
   ledger: key => call("GET", `/campaigns/${id(key)}/ledger`),
   myLedger: () => call("GET", "/influencers/me/ledger"),
+  mySubmissions: () => call("GET", "/influencers/me/submissions"),
+  brandAnalytics: filter => call("GET", "/brands/me/analytics" + query(filter)),
+  influencerAnalytics: filter => call("GET", "/influencers/me/analytics" + query(filter)),
   uploadFootage: (key, video) => call("POST", `/campaigns/${id(key)}/footage`, upload("video", video)),
   makeClips: async (key, mode) => (await call<EventClip[]>("POST", `/footage/${id(key)}/clips`, { mode })).filter(showsLogo),
   clips: async key => (await call<EventClip[]>("GET", `/campaigns/${id(key)}/clips`, undefined, {
