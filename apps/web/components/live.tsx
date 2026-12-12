@@ -81,7 +81,7 @@ function Samples({ status }: { status: LiveStatus }) {
 function Result({ status }: { status: LiveStatus }) {
   if (status.state === "failed") return <p className="error" role="alert">{status.problem ?? "The recording stopped unexpectedly."}</p>;
   return <>
-    <p role="status">The live ended. {status.clips ? `${made(status.clips)} made, see below.` : "No clips came from it."}</p>
+    <p role="status">The live ended. {status.clips ? `${made(status.clips)} made, see below.` : "Nothing stood out, so no clips were made."}</p>
     {status.failures > 0 && <p className="error">Some parts couldn’t be turned into clips. {status.problem}</p>}
     <Samples status={status} />
   </>;
@@ -107,7 +107,8 @@ function LiveNow({ status, name, stream, phrase, busy = false, message, onStop }
           {!finishing && <div className="figure"><strong>{clock(Math.max(0, Math.floor((now - Date.parse(status.startedAt)) / 1000)))}</strong><span>since it started</span></div>}
           <div className="figure"><strong>{status.clips}</strong><span>{status.clips === 1 ? "clip so far" : "clips so far"}</span></div>
         </div>
-        <p className="muted">{finishing ? "Turning the last part into clips…" : status.clips ? "New clips show up below on their own." : phrase ? "Say it, and the clip shows up below within about a minute." : "The first clips come after about 30 seconds."}</p>
+        <p className="muted">{finishing ? "Turning the last part into clips…" : status.clips ? "New clips show up below on their own." : phrase ? "Say it, and the clip shows up below within about a minute."
+          : now - Date.parse(status.startedAt) > 75_000 ? "Nothing has stood out yet. Still watching." : "Clips show up here when something stands out, about a minute after it happens."}</p>
         {phrase && !finishing && <p>Listening for “{phrase}”</p>}
         {status.failures > 0 && <p className="error" role="alert">Part of the live couldn’t be turned into clips. {status.problem}</p>}
         {message && <p className="error" role="alert">{message}</p>}

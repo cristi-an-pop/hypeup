@@ -89,6 +89,18 @@ npm --prefix apps/web run dev
 - [2026-12-12 15:55] [@dorianpop1512@gmail.com] **Bug fixed:** `detect_loudness_peaks_sync` always returned nothing, because `framelog=verbose` hides FFmpeg's readings. Clips were evenly spaced instead of following the sound. It is now `framelog=info`.
 - [2026-12-12 15:55] [@dorianpop1512@gmail.com] Checked on speech and on the festival fixture's music. **Cheering and applause are not checked on a real recording yet.**
 
+### Changed in your code: Gemini picks the highlights
+
+- [2026-12-12 16:16] [@dorianpop1512@gmail.com] `gemini_adapter.find_moments` gets a small copy of the recording (2 fps, 360p) and returns moments with times, title, hook and `reason`. `clips._watch` cuts them between sentences, using Deepgram only on the sound around each clip.
+- [2026-12-12 16:16] [@dorianpop1512@gmail.com] `/clips` returns `[]` when nothing stands out. Sponsor, and one clip from a recording of 15 s or less (a phrase), work as before.
+- [2026-12-12 16:16] [@dorianpop1512@gmail.com] Recordings whose small copy is over 18 MB (very long ones) fall back to sound and scene changes.
+- [2026-12-12 16:16] [@dorianpop1512@gmail.com] Sponsor no longer pays for a transcript and hooks when the logo isn't found.
+- [2026-12-12 16:16] [@dorianpop1512@gmail.com] Not handled yet: a moment that crosses two 30 s parts of a live is cut at the border.
+
+### For David
+
+- [2026-12-12 16:16] [@dorianpop1512@gmail.com] `EventClip.reason` is optional and needed no change in `apps/api`: clips are stored whole.
+
 ## Web side, still open
 
 - [2026-12-12 15:04] [@dorianpop1512@gmail.com] A real TikTok Live from our own phone (L1, L3). So far only a recorded video and a simulated camera have gone through.

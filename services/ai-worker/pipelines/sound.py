@@ -76,6 +76,10 @@ def main_sound(heard: Heard, start: float, end: float) -> Optional[str]:
     return name if _score(heard, name, start, end) >= SURE else None
 
 
+def talking(heard: Heard, start: float, end: float) -> bool:
+    return _score(heard, "Talking", start, end) >= SURE
+
+
 def special_moments(heard: Heard, limit: int = 4, gap: float = 5.0) -> List[Tuple[float, float]]:
     """[(second, strength)] where a sound worth sharing is clearest, at least `gap` seconds apart."""
     ranked = sorted(((_score(heard, name, second - 0.6, second + 0.6), second) for second, _ in heard for name in SPECIAL), reverse=True)

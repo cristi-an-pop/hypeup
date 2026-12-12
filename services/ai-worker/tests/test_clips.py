@@ -262,6 +262,10 @@ def test_hooks_come_from_the_words_spoken_in_each_moment(monkeypatch):
     async def no_logo(**_):
         return gemini_adapter.FrameAuditResult([], False, "", "", 0.0, 0, 0)
 
+    async def cannot_watch(*_):
+        raise RuntimeError("Gemini is busy")  # then highlights come from the signals, described by classify
+
+    monkeypatch.setattr(gemini_adapter, "find_moments", cannot_watch)
     monkeypatch.setattr(deepgram_adapter, "transcribe_video", transcribe)
     monkeypatch.setattr(gemini_adapter, "classify_clip_candidates", classify)
     monkeypatch.setattr(gemini_adapter, "audit_single_frame", no_logo)
@@ -303,3 +307,60 @@ def test_clips_still_work_without_the_sound_model(monkeypatch):
     monkeypatch.setattr(sound, "MODEL", Path("missing.tflite"))
     assert sound.listen(FIXTURE_MP4) == []
     assert sound.special_moments([]) == [] and sound.main_sound([], 0, 10) is None
+
+
+def _watching(monkeypatch, moments):
+    """Gemini's answer is replaced, so this makes no calls."""
+    from adapters import gemini_adapter
+
+    monkeypatch.setenv("MOCK_AI", "false")
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "")
+    sent = []
+
+    async def find(video, duration_sec, sounds, max_moments):
+        sent.append(video)
+        return moments
+
+    monkeypatch.setattr(gemini_adapter, "find_moments", find)
+    return sent
+
+
+def test_gemini_picks_the_moments_and_says_why(monkeypatch):
+    moment = {"reasonTag": "HUMAN_CONNECTION", "title": "The hug", "hookText": "", "reason": "Two friends meet again."}
+    sent = _watching(monkeypatch, [{**moment, "startSec": 20.0, "endSec": 23.0}, {**moment, "startSec": 21.0, "endSec": 30.0},
+                                   {**moment, "startSec": 30.0, "endSec": 47.9}])
+    clips = TestClient(app).post("/clips", json=_clips_request("HIGHLIGHTS", "foot_watched")).json()
+    assert [(c["startSec"], c["endSec"]) for c in clips] == [(18.0, 25.0), (30.0, 45.0)]  # grown, overlapping one dropped, cut to 15 s
+    assert clips[0]["reason"] == "Two friends meet again." and clips[0]["title"] == "The hug" and clips[0]["hookText"] is None
+    assert 1000 < len(sent[0]) < FIXTURE_MP4.stat().st_size * 2
+
+
+def test_no_clips_when_nothing_stands_out(monkeypatch):
+    _watching(monkeypatch, [])
+    resp = TestClient(app).post("/clips", json=_clips_request("HIGHLIGHTS", "foot_boring"))
+    assert resp.status_code == 200 and resp.json() == []
+
+
+def test_plain_talking_gives_no_clips_without_ai(monkeypatch):
+    from pipelines import sound
+
+    quiet = {name: 0.0 for name in (*sound.SPECIAL, *sound.COMMON)}
+    talk = [(s / 2, {**quiet, "Talking": 0.9}) for s in range(96)]
+    monkeypatch.setenv("MOCK_AI", "true")
+    monkeypatch.setattr(sound, "listen", lambda _: talk)
+    assert TestClient(app).post("/clips", json=_clips_request("HIGHLIGHTS", "foot_talk")).json() == []
+
+    cheer = [(s, {**scores, "Cheering": 0.8 if 30 <= s <= 34 else 0.0}) for s, scores in talk]
+    monkeypatch.setattr(sound, "listen", lambda _: cheer)
+    clips = TestClient(app).post("/clips", json=_clips_request("HIGHLIGHTS", "foot_cheer")).json()
+    assert clips and all(c["reason"] == "Cheering can be heard here." for c in clips)
+
+
+def test_cuts_land_between_sentences():
+    from adapters.deepgram_adapter import TranscriptWord as Word
+
+    words = [Word("Salut.", 0.0, 0.5, 1), Word("Azi", 1.4, 1.8, 1), Word("am", 1.9, 2.0, 1), Word("câștigat!", 9.0, 9.6, 1), Word("Deci", 9.8, 10.1, 1)]
+    start, end = clips_pipeline.snap_to_sentences(2.0, 10.0, words, 10.3)
+    assert (round(start, 2), round(end, 2)) == (1.25, 9.85)
+    assert clips_pipeline.snap_to_sentences(5.0, 15.0, [], 20.0) == (5.0, 15.0)

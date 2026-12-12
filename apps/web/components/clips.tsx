@@ -29,7 +29,8 @@ export function ClipsTab({ event }: { event: Campaign }) {
       setStep("Finding and cutting clips…");
       const made = await api.makeClips(id, mode);
       await reload();
-      if (!made.length) throw new Error("Your logo wasn’t found in this video, so there are no sponsor clips.");
+      if (!made.length) throw new Error(mode === "SPONSOR" ? "Your logo wasn’t found in this video, so there are no sponsor clips."
+        : "Nothing stood out in this video, so no clips were made.");
     });
   }
   return <div className="stack">
@@ -70,6 +71,7 @@ export function ClipCard({ clip, editable = false, onChange }: { clip: EventClip
     <div className="stack tight">
       <div className="row">{!UNTAGGED.test(clip.title) && <Badge tone={clip.reasonTag === "SPONSOR_VISIBLE" ? "good" : "muted"}>{REASON[clip.reasonTag]}</Badge>}<span className="muted">{clock(clip.startSec)}–{clock(clip.endSec)}</span></div>
       <h3>{clip.title}</h3>
+      {clip.reason && <p className="muted"><strong>Why this clip:</strong> {clip.reason}</p>}
     </div>
     {editable ? <form className="stack tight" onSubmit={event => {
       event.preventDefault();

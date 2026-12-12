@@ -124,3 +124,5 @@ On a finished audit the api, in one database transaction:
 > [2026-12-12 15:28] [@david] Added `GET /campaigns/{id}/footage` (owner brand) to list an event's recordings.
 
 > [2026-12-12 15:53] [@david] Brands can withdraw a pending offer (`POST /offers/{id}/withdraw`, new status `WITHDRAWN`).
+
+> [2026-12-12 16:16] [@dorianpop1512@gmail.com] `EventClip` has an optional `reason`: one sentence telling the user why the moment was picked. `POST /footage/{id}/clips` may return `[]` when nothing stands out.
