@@ -15,7 +15,14 @@ jobs:
       NEXT_PUBLIC_USE_MOCK: "true"
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        # This repo uses git's SHA-256 object format. actions/checkout fetches the commit by its id, which GitHub
+        # can't serve for SHA-256 ids ("couldn't find remote ref"), so fetch the pushed branch or PR ref by name.
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          git fetch -q --depth=1 origin "${{ github.ref }}"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='Checked out %H (expected ${{ github.sha }})'
 
       - name: Install system ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg unzip
