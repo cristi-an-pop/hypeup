@@ -2,12 +2,36 @@ export type AccountRole = 'BRAND' | 'INFLUENCER';
 export type AuditStatus = 'PENDING' | 'AUDITING' | 'VERIFIED' | 'REJECTED';
 export type PipelineMode = 'TRANSCRIPT_TARGETED' | 'MUSIC_ONLY_FALLBACK';
 export type OfferStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED';
+export type SocialPlatform = 'TIKTOK' | 'INSTAGRAM';
+
+// One predefined tag list shared by influencer profiles and events (Pillar III).
+// PROVISIONAL contents: edit here and in schemas.py together.
+export const TAGS = [
+  'music', 'festival', 'nightlife', 'concerts', 'lifestyle', 'fashion', 'beauty', 'fitness',
+  'sports', 'food', 'travel', 'tech', 'gaming', 'comedy', 'students', 'family',
+] as const;
+export type Tag = (typeof TAGS)[number];
+
+// One key per Pillar II rule 1.1–1.9; every AuditScorecard has exactly one RuleCheckResult per key.
+export const RULE_KEYS = [
+  'metrics_views',   // 1.1 views, likes, comments + engagement ratio
+  'spoken_phrase',   // 1.2 required phrase said
+  'logo_visibility', // 1.3 logo / product placement
+  'brand_mentions',  // 1.4 brand mentioned n times
+  'sentiment',       // 1.5 sentiment
+  'disclosure',      // 1.6 says the video is for the campaign
+  'brand_safety',    // 1.7 no hate / extremism / banned competitors (video + caption)
+  'duration',        // 1.8 clip duration
+  'hashtags',        // 1.9 required hashtags in caption
+] as const;
+export type RuleKey = (typeof RULE_KEYS)[number];
 
 export interface CampaignRules {
   minViews: number;
   minEngagementRatio: number; // (likes + comments) / views anti-fraud floor
   requiredSpokenPhrase?: string;
   targetBrandName: string;
+  targetProductName?: string; // 1.3 product to match, best effort
   minBrandMentions: number;
   requireLogoVisibility: boolean;
   minLogoAreaPct: number;
@@ -30,12 +54,23 @@ export interface Campaign {
   description: string;
   websiteUrl: string;
   targetAudience?: string; // optional
-  tags: string[];
+  tags: Tag[];
   budgetEur: number;
   escrowRemainingEur: number;
   maxVideos: number;
   payoutPerVideoEur: number;
   rules: CampaignRules;
+}
+
+export interface Influencer {
+  handle: string;
+  platform: SocialPlatform;
+  zone: string; // city
+  tags: Tag[];
+  followers: number;
+  avgViews: number;
+  engagementRatio: number;
+  avatarUrl: string;
 }
 
 export interface BlindOffer {
@@ -64,10 +99,22 @@ export interface AuditedFrame {
 }
 
 export interface RuleCheckResult {
-  ruleKey: string;
+  ruleKey: RuleKey;
   label: string;
   passed: boolean;
   evidence: string;
+}
+
+// What an influencer sends to a campaign (Pillar II, requirement 2).
+export interface Submission {
+  id: string;
+  campaignId: string;
+  influencerHandle: string;
+  videoUrl: string;
+  postUrl?: string; // public TikTok/Instagram post, used for metrics
+  caption: string; // checked by rules 1.7 and 1.9
+  submittedAt: string;
+  status: AuditStatus;
 }
 
 export interface AuditScorecard {
@@ -75,6 +122,7 @@ export interface AuditScorecard {
   campaignId: string;
   influencerHandle: string;
   videoUrl: string;
+  caption: string;
   status: AuditStatus;
   pipelineMode: PipelineMode;
   metrics: {
@@ -109,7 +157,7 @@ export interface EventClip {
 export interface OrganicLead {
   id: string;
   handle: string;
-  platform: 'TIKTOK' | 'INSTAGRAM';
+  platform: SocialPlatform;
   videoUrl: string;
   views: number;
   likes: number;

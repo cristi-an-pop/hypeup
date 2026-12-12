@@ -1,10 +1,33 @@
-from typing import List, Literal, Optional, Tuple
+from typing import List, Literal, Optional, Tuple, get_args
 from pydantic import BaseModel
 
 AccountRole = Literal["BRAND", "INFLUENCER"]
 AuditStatus = Literal["PENDING", "AUDITING", "VERIFIED", "REJECTED"]
 PipelineMode = Literal["TRANSCRIPT_TARGETED", "MUSIC_ONLY_FALLBACK"]
 OfferStatus = Literal["PENDING", "ACCEPTED", "DECLINED"]
+SocialPlatform = Literal["TIKTOK", "INSTAGRAM"]
+
+# One predefined tag list shared by influencer profiles and events (Pillar III).
+# PROVISIONAL contents: edit here and in types.ts together.
+Tag = Literal[
+    "music", "festival", "nightlife", "concerts", "lifestyle", "fashion", "beauty", "fitness",
+    "sports", "food", "travel", "tech", "gaming", "comedy", "students", "family",
+]
+TAGS: List[str] = list(get_args(Tag))
+
+# One key per Pillar II rule 1.1-1.9; every AuditScorecard has exactly one RuleCheckResult per key.
+RuleKey = Literal[
+    "metrics_views",    # 1.1 views, likes, comments + engagement ratio
+    "spoken_phrase",    # 1.2 required phrase said
+    "logo_visibility",  # 1.3 logo / product placement
+    "brand_mentions",   # 1.4 brand mentioned n times
+    "sentiment",        # 1.5 sentiment
+    "disclosure",       # 1.6 says the video is for the campaign
+    "brand_safety",     # 1.7 no hate / extremism / banned competitors (video + caption)
+    "duration",         # 1.8 clip duration
+    "hashtags",         # 1.9 required hashtags in caption
+]
+RULE_KEYS: List[str] = list(get_args(RuleKey))
 
 
 class CampaignRules(BaseModel):
@@ -12,6 +35,7 @@ class CampaignRules(BaseModel):
     minEngagementRatio: float = 0.015
     requiredSpokenPhrase: Optional[str] = None
     targetBrandName: str
+    targetProductName: Optional[str] = None  # 1.3 product to match, best effort
     minBrandMentions: int = 1
     requireLogoVisibility: bool = True
     minLogoAreaPct: float = 2.0
@@ -23,6 +47,45 @@ class CampaignRules(BaseModel):
     maxDurationSec: int = 60
     requiredHashtags: List[str] = []
     targetAudioTrack: Optional[str] = None
+
+
+class Campaign(BaseModel):
+    """An event created by a brand (Pillar III). Only BRAND accounts create events."""
+    id: str
+    orgName: str
+    logoUrl: str
+    title: str
+    description: str
+    websiteUrl: str
+    targetAudience: Optional[str] = None
+    tags: List[Tag]
+    budgetEur: float
+    escrowRemainingEur: float
+    maxVideos: int
+    payoutPerVideoEur: float
+    rules: CampaignRules
+
+
+class Influencer(BaseModel):
+    handle: str
+    platform: SocialPlatform
+    zone: str  # city
+    tags: List[Tag]
+    followers: int
+    avgViews: int
+    engagementRatio: float
+    avatarUrl: str
+
+
+class BlindOffer(BaseModel):
+    id: str
+    campaignId: str
+    influencerHandle: str
+    influencerZone: str
+    offeredPayoutEur: float
+    message: str
+    status: OfferStatus
+    createdAt: str
 
 
 class LogoDetection(BaseModel):
@@ -40,7 +103,7 @@ class AuditedFrame(BaseModel):
 
 
 class RuleCheckResult(BaseModel):
-    ruleKey: str
+    ruleKey: RuleKey
     label: str
     passed: bool
     evidence: str
@@ -55,11 +118,24 @@ class VideoMetrics(BaseModel):
     fraudSuspected: bool
 
 
+class Submission(BaseModel):
+    """What an influencer sends to a campaign (Pillar II, requirement 2)."""
+    id: str
+    campaignId: str
+    influencerHandle: str
+    videoUrl: str
+    postUrl: Optional[str] = None  # public TikTok/Instagram post, used for metrics
+    caption: str  # checked by rules 1.7 and 1.9
+    submittedAt: str
+    status: AuditStatus
+
+
 class AuditScorecard(BaseModel):
     submissionId: str
     campaignId: str
     influencerHandle: str
     videoUrl: str
+    caption: str
     status: AuditStatus
     pipelineMode: PipelineMode
     metrics: VideoMetrics
@@ -82,3 +158,15 @@ class EventClip(BaseModel):
     startSec: float
     endSec: float
     clipUrl: str
+
+
+class OrganicLead(BaseModel):
+    id: str
+    handle: str
+    platform: SocialPlatform
+    videoUrl: str
+    views: int
+    likes: int
+    comments: int
+    estimatedMissedEur: float
+    suggestedInviteText: str

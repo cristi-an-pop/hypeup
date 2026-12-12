@@ -1,5 +1,6 @@
 # Proposed contract changes for Pillars II and III
 
+> [2026-12-12 11:54] [@david] **Applied** to `contracts/` (see `DECISIONS.md`). Escrow ledger stays internal to `apps/api`. The `TAGS` contents are provisional.
 > [2026-12-12 12:02] [@david] Updated after the two-role and tag-list decisions (see `DECISIONS.md`).
 > [2026-12-12 10:59] [@david] Proposal only. `contracts/` is shared: agree at the table before anyone applies it, then add one line to `DECISIONS.md`.
 

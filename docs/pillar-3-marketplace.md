@@ -10,7 +10,7 @@ The marketplace is where brands and influencers meet.
 1. **Roles.** Sign in either as a Brand or as an Influencer.
 2. **Influencer profiling.** Influencers are profiled and assigned tags from a predefined list. Check their audience, if possible.
 
-   **Predefined tag list.** One small list (about 15–20 tags), agreed by the team and kept in `contracts/` so web, api and ai-worker use the same values. Influencers pick tags from it on their profile; events are tagged from the same list. Matching influencers to events compares these tags. The list contents are still to be agreed.
+   **Predefined tag list.** One small list (about 15–20 tags), agreed by the team and kept in `contracts/` so web, api and ai-worker use the same values. Influencers pick tags from it on their profile; events are tagged from the same list. Matching influencers to events compares these tags. A provisional list is in `contracts/` (`TAGS`); change it there.
 
 3. **Suggested tags and profiles.** When a brand creates an event, it gets suggested tags (chosen from the predefined list, editable by the brand) and suggested influencer profiles.
 4. **Payout.** Influencers get paid after uploading videos that respect the rules (verified by Pillar II).
