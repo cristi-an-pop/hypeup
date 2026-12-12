@@ -16,6 +16,12 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT,
   avatar_url TEXT
 );
+-- HypeUp team accounts (role ADMIN): their own table, so the users role CHECK stays as it is on existing databases.
+CREATE TABLE IF NOT EXISTS team_users (
+  id TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL
+);
+INSERT OR IGNORE INTO team_users VALUES ('usr_team_hypeup', 'HypeUp team');
 CREATE TABLE IF NOT EXISTS influencers (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id),

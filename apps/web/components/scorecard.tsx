@@ -46,7 +46,7 @@ export function SubmissionScreen({ id, viewer }: { id: string; viewer: AccountRo
 }
 
 function Verdict({ submission, card, viewer, onChange }: { submission: Submission; card: AuditScorecard | null; viewer: AccountRole; onChange: () => void }) {
-  const state = submissionState(submission, viewer);
+  const state = submissionState(submission, viewer === "INFLUENCER" ? "INFLUENCER" : "BRAND");
   const Icon = VERDICT[state.tone];
   return <section className="panel stack" aria-live="polite">
     <div className="between" style={{ flexWrap: "wrap" }}>

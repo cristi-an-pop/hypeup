@@ -7,7 +7,7 @@
 export type IsoDateTime = string;
 export type Eur = number;
 
-export type AccountRole = 'BRAND' | 'INFLUENCER';
+export type AccountRole = 'BRAND' | 'INFLUENCER' | 'ADMIN'; // ADMIN: HypeUp team, Platform page only
 // NEEDS_REVIEW: no rule failed but at least one could not be checked (provider error); a person decides.
 // AWAITING_METRICS: content rules passed; views are re-checked daily until they reach minViews or Submission.metricsDeadline.
 export type AuditStatus = 'PENDING' | 'AUDITING' | 'AWAITING_METRICS' | 'VERIFIED' | 'REJECTED' | 'NEEDS_REVIEW';
@@ -368,6 +368,43 @@ export interface TimelinePoint {
   rejected: number;
   waiting: number;
   amountEur: Eur; // brand: spent that day; influencer: earned that day (net)
+}
+
+export interface TagCount { tag: Tag; events: number; creators: number }
+export interface PlatformCount { platform: SocialPlatform; creators: number; videos: number }
+
+// What HypeUp stores, counted (the team's "quantify our data" view).
+export interface DataInventory {
+  accounts: number; creatorProfiles: number; events: number; offers: number; videos: number;
+  scorecards: number; // one per checked video
+  transcripts: number; // scorecards with a spoken transcript
+  recordings: number; clips: number; ledgerRows: number;
+  storageMb: number; // uploaded and generated media on disk
+}
+
+export interface CreatorRank { influencerId: string; handle: string; platform: SocialPlatform; videosSent: number; videosPaid: number; earnedEur: Eur; passRatePct?: number }
+export interface BrandRank { brandId: string; name: string; events: number; videosPaid: number; spentEur: Eur }
+export interface EventRank { campaignId: string; title: string; brandName: string; videosReceived: number; videosPaid: number; spentEur: Eur }
+
+// GET /platform/analytics?days= (HypeUp team only).
+export interface PlatformAnalytics {
+  brands: number; creators: number; events: number; openEvents: number;
+  videosReceived: number; videosPaid: number; videosRejected: number; videosWaiting: number;
+  passRatePct?: number; avgCheckSec?: number;
+  budgetEur: Eur; // all budgets and top-ups (all time)
+  heldEur: Eur;
+  paidToCreatorsEur: Eur; // in the period
+  feesEur: Eur; // platform revenue in the period
+  refundedEur: Eur; // all time
+  clips: number; recordings: number;
+  topRejectionReasons: RejectionReason[];
+  topTags: TagCount[]; // at most 6
+  platforms: PlatformCount[];
+  data: DataInventory;
+  timeline: TimelinePoint[]; // amountEur = platform fees that day
+  topCreators: CreatorRank[]; // by earnings, then paid videos; at most 5 (all in the period)
+  topBrands: BrandRank[]; // by spend; at most 5
+  topEvents: EventRank[]; // by paid videos, then received; at most 5
 }
 
 // Filters (query): days = 7 | 30 | 90 (absent = all time) and campaignId. Budget, held and returned stay current amounts.

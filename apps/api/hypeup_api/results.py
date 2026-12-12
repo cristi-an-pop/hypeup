@@ -16,13 +16,15 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 
-from contracts.schemas import (AuditScorecard, BrandAnalytics, Campaign, EventResults, InfluencerAnalytics,
-                               InfluencerEventAnalytics, RejectionReason, TimelinePoint, User)
+from contracts.schemas import (AuditScorecard, BrandAnalytics, BrandRank, Campaign, CreatorRank, DataInventory, EventRank,
+                               EventResults,
+                               InfluencerAnalytics, InfluencerEventAnalytics, PlatformAnalytics, PlatformCount,
+                               RejectionReason, TagCount, TimelinePoint, User)
 
 from . import clock, db
-from .auth import brand_user, current_user, get_store
+from .auth import brand_user, current_user, get_store, team_user
 from .errors import ApiError, forbidden, not_found
 from .events import owned_campaign
 from .store import Store
@@ -234,3 +236,119 @@ def influencer_analytics(days: Optional[int] = None, campaignId: Optional[str] =
         events=events,
         timeline=_timeline(videos, releases, paid_ids, days),
     )
+
+
+def _storage_mb(folder) -> float:
+    total = 0
+    for path in folder.rglob("*"):
+        try:
+            if path.is_file() and not path.is_symlink():
+                total += path.stat().st_size
+        except OSError:
+            continue
+    return round(total / 1_000_000, 1)
+
+
+@router.get("/platform/analytics", response_model=PlatformAnalytics, response_model_exclude_none=True)
+def platform_analytics(request: Request, days: Optional[int] = None, _: User = Depends(team_user),
+                       store: Store = Depends(get_store)) -> PlatformAnalytics:
+    """The whole marketplace for the HypeUp team: activity, money, quality, niches and what data HypeUp holds."""
+    since = _since(days)
+    campaigns = store.list_campaigns()
+    influencers = store.list_influencers()
+    ids = [k.id for k in campaigns]
+    videos, ledger, cards, recordings, clips = _rows(store, ids, since=since) if ids else ([], [], [], 0, 0)
+    money = Counter()
+    for row in ledger:
+        money[row["type"]] += row["amount_cents"]
+    paid_ids = {row["submission_id"] for row in ledger if row["type"] == "RELEASE"} & {v["id"] for v in videos}
+    rejected = [v for v in videos if v["status"] == "REJECTED"]
+    passed = [v for v in videos if v["status"] == "VERIFIED"]
+    decided = len(passed) + len(rejected)
+
+    tags = Counter()
+    for k in campaigns:
+        tags.update({f"e:{t}" for t in k.tags})
+    for i in influencers:
+        tags.update({f"c:{t}" for t in i.tags})
+    names = {key[2:] for key in tags}
+    top = sorted(names, key=lambda t: -(tags[f"e:{t}"] + tags[f"c:{t}"]))[:6]
+
+    with store.conn() as c:
+        by_platform = {r[0]: r[1] for r in c.execute("SELECT platform, COUNT(*) FROM influencers GROUP BY platform")}
+        sent = Counter(v_platform for (v_platform,) in c.execute(
+            "SELECT platform FROM submissions" + (" WHERE submitted_at >= ?" if since else ""), [since] if since else []))
+        count = lambda sql: c.execute(sql).fetchone()[0]  # noqa: E731
+        inventory = DataInventory(
+            accounts=count("SELECT COUNT(*) FROM users"), creatorProfiles=count("SELECT COUNT(*) FROM influencers"),
+            events=count("SELECT COUNT(*) FROM campaigns"), offers=count("SELECT COUNT(*) FROM offers"),
+            videos=count("SELECT COUNT(*) FROM submissions"), scorecards=count("SELECT COUNT(*) FROM scorecards"),
+            transcripts=count("SELECT COUNT(*) FROM scorecards WHERE json_extract(doc, '$.transcript') != ''"),
+            recordings=count("SELECT COUNT(*) FROM footage"), clips=count("SELECT COUNT(*) FROM clips"),
+            ledgerRows=count("SELECT COUNT(*) FROM ledger_entries"),
+            storageMb=_storage_mb(request.app.state.settings.uploads_dir))
+        brands = count("SELECT COUNT(*) FROM users WHERE role = 'BRAND'")
+
+    return PlatformAnalytics(
+        brands=brands, creators=len(influencers), events=len(campaigns),
+        openEvents=sum(1 for k in campaigns if k.status == "OPEN"),
+        videosReceived=len(videos), videosPaid=len(paid_ids), videosRejected=len(rejected),
+        videosWaiting=max(0, len(videos) - len(paid_ids) - len(rejected)),
+        passRatePct=round(100 * len(passed) / decided, 1) if decided else None,
+        avgCheckSec=round(sum(card.latencyMs for card in cards) / len(cards) / 1000, 1) if cards else None,
+        budgetEur=db.eur(money["LOCK"]), heldEur=sum((k.escrowRemainingEur for k in campaigns), Decimal("0")),
+        paidToCreatorsEur=db.eur(money["RELEASE"]), feesEur=db.eur(money["FEE"]), refundedEur=db.eur(money["REFUND"]),
+        clips=clips, recordings=recordings,
+        topRejectionReasons=_reasons(rejected, cards),
+        topTags=[TagCount(tag=t, events=tags[f"e:{t}"], creators=tags[f"c:{t}"]) for t in top],
+        platforms=[PlatformCount(platform=p, creators=by_platform.get(p, 0), videos=sent.get(p, 0))
+                   for p in ("TIKTOK", "INSTAGRAM")],
+        data=inventory,
+        timeline=_timeline(videos, [r for r in ledger if r["type"] == "FEE"], paid_ids, days),
+        **_rankings(store, campaigns, influencers, videos, ledger, paid_ids),
+    )
+
+
+def _rankings(store: Store, campaigns, influencers, videos, ledger, paid_ids) -> dict:
+    """Leaderboards for the period: creators by earnings, brands by spend, events by paid videos."""
+    earned, spent_by_event = Counter(), Counter()
+    for row in ledger:
+        if row["type"] == "RELEASE" and row["influencer_id"]:
+            earned[row["influencer_id"]] += row["amount_cents"]
+        if row["type"] in ("RELEASE", "FEE"):
+            spent_by_event[row["campaign_id"]] += row["amount_cents"]
+    sent, paid, passed, rejected = Counter(), Counter(), Counter(), Counter()
+    received, paid_event = Counter(), Counter()
+    for v in videos:
+        sent[v["influencer_id"]] += 1
+        received[v["campaign_id"]] += 1
+        if v["id"] in paid_ids:
+            paid[v["influencer_id"]] += 1
+            paid_event[v["campaign_id"]] += 1
+        passed[v["influencer_id"]] += v["status"] == "VERIFIED"
+        rejected[v["influencer_id"]] += v["status"] == "REJECTED"
+    people = {i.id: i for i in influencers}
+    creators = sorted((i for i in sent if i in people), key=lambda i: (-earned[i], -paid[i], -sent[i]))[:5]
+    names = {}
+    with store.conn() as c:
+        for r in c.execute("SELECT id, display_name FROM users WHERE role = 'BRAND'"):
+            names[r["id"]] = r["display_name"]
+    by_brand: dict[str, list] = {}
+    for k in campaigns:
+        by_brand.setdefault(k.brandId, []).append(k)
+    brand_spend = {b: sum(spent_by_event[k.id] for k in ks) for b, ks in by_brand.items()}
+    brands = sorted(by_brand, key=lambda b: (-brand_spend[b], -sum(paid_event[k.id] for k in by_brand[b])))[:5]
+    events = sorted(campaigns, key=lambda k: (-paid_event[k.id], -received[k.id], -spent_by_event[k.id]))[:5]
+    return {
+        "topCreators": [CreatorRank(
+            influencerId=i, handle=people[i].handle, platform=people[i].platform, videosSent=sent[i], videosPaid=paid[i],
+            earnedEur=db.eur(earned[i]),
+            passRatePct=round(100 * passed[i] / (passed[i] + rejected[i]), 1) if passed[i] + rejected[i] else None)
+            for i in creators],
+        "topBrands": [BrandRank(brandId=b, name=names.get(b, b), events=len(by_brand[b]),
+                                videosPaid=sum(paid_event[k.id] for k in by_brand[b]), spentEur=db.eur(brand_spend[b]))
+                      for b in brands],
+        "topEvents": [EventRank(campaignId=k.id, title=k.title, brandName=names.get(k.brandId, k.orgName),
+                                videosReceived=received[k.id], videosPaid=paid_event[k.id], spentEur=db.eur(spent_by_event[k.id]))
+                      for k in events],
+    }

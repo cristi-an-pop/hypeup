@@ -1,7 +1,7 @@
 import {
   RULE_KEYS, type AspectRatio, type AuditScorecard, type Campaign, type ClipMode, type ClipVisibility,
   type EventClip, type ReframeGeometry, type ReframeMethod, type RuleCheckResult, type RuleKey, type RuleResult,
-  type BrandAnalytics, type EventResults, type InfluencerAnalytics, type LedgerEntry, type RejectionReason, type Submission, type TimelinePoint,
+  type BrandAnalytics, type EventResults, type PlatformAnalytics, type InfluencerAnalytics, type LedgerEntry, type RejectionReason, type Submission, type TimelinePoint,
   type SuggestedInfluencer, type Tag, type TrackedBoxSample, type TranscriptWord, type User,
 } from "@contracts/types";
 import type { AnalyzeClipInput, AnalyticsFilter, Api, EditClipInput, MakeClipsOptions, ManualClipInput, NewCampaign, NewOffer, NewSubmission } from "./api";
@@ -53,7 +53,7 @@ export class MockApi implements Api {
   private async query<T>(answer: (db: Db, user: User) => T, ms = 120): Promise<T> {
     await this.wait(ms);
     const db = this.read();
-    const user = db.users.find(row => row.id === this.token());
+    const user = db.users.find(row => row.id === this.token()) ?? (this.token() === TEAM.id ? TEAM : undefined);
     if (!user) throw new ApiError(401, "UNAUTHORIZED", "Sign in to continue.");
     return answer(db, user);
   }
@@ -72,7 +72,7 @@ export class MockApi implements Api {
 
   async login(userId: string) {
     await this.wait(120);
-    const user = this.read().users.find(row => row.id === userId);
+    const user = this.read().users.find(row => row.id === userId) ?? (userId === TEAM.id ? TEAM : undefined);
     if (!user) throw new ApiError(404, "UNKNOWN_USER", "This account doesn’t exist.");
     return { token: user.id, user };
   }
@@ -246,6 +246,39 @@ export class MockApi implements Api {
   ledger(campaignId: string) { return this.query(db => db.ledger.filter(row => row.campaignId === campaignId)); }
   myLedger() {
     return this.query((db, user) => db.ledger.filter(row => row.type === "RELEASE" && row.influencerId === this.profile(db, user).id));
+  }
+
+  platformAnalytics(filter: AnalyticsFilter = {}) {
+    return this.query((db, user): PlatformAnalytics => {
+      if (user.role !== "ADMIN") throw new ApiError(403, "FORBIDDEN", "Only the HypeUp team can see platform analytics.");
+      const since = sinceDay(this.now(), filter.days);
+      const all = summarize(db, db.campaigns, true, since);
+      const videos = db.submissions.filter(row => !since || row.submittedAt >= since);
+      const money = db.ledger.filter(row => !since || row.createdAt >= since);
+      const sum = (rows: LedgerEntry[], type: string) => cents(rows.filter(row => row.type === type).reduce((total, row) => total + row.amountEur, 0));
+      const paid = new Set(money.filter(row => row.type === "RELEASE").map(row => row.submissionId));
+      const passed = videos.filter(row => row.status === "VERIFIED").length;
+      const decided = passed + all.videosRejected;
+      const tags = [...new Set([...db.campaigns.flatMap(row => row.tags), ...db.influencers.flatMap(row => row.tags)])]
+        .map(tag => ({ tag, events: db.campaigns.filter(row => row.tags.includes(tag)).length, creators: db.influencers.filter(row => row.tags.includes(tag)).length }))
+        .sort((a, b) => b.events + b.creators - a.events - a.creators).slice(0, 6);
+      return {
+        brands: db.users.filter(row => row.role === "BRAND").length, creators: db.influencers.length, events: db.campaigns.length,
+        openEvents: db.campaigns.filter(row => row.status === "OPEN").length,
+        videosReceived: all.videosReceived, videosPaid: all.videosPaid, videosRejected: all.videosRejected, videosWaiting: all.videosWaiting,
+        ...(decided && { passRatePct: Math.round(1000 * passed / decided) / 10 }), ...(all.avgCheckSec !== undefined && { avgCheckSec: all.avgCheckSec }),
+        budgetEur: sum(db.ledger, "LOCK"), heldEur: all.heldEur, paidToCreatorsEur: sum(money, "RELEASE"), feesEur: sum(money, "FEE"),
+        refundedEur: sum(db.ledger, "REFUND"), clips: all.clips, recordings: all.recordings,
+        topRejectionReasons: all.topRejectionReasons, topTags: tags,
+        platforms: (["TIKTOK", "INSTAGRAM"] as const).map(platform => ({ platform,
+          creators: db.influencers.filter(row => row.platform === platform).length, videos: videos.filter(row => row.platform === platform).length })),
+        data: { accounts: db.users.length, creatorProfiles: db.influencers.length, events: db.campaigns.length, offers: db.offers.length,
+          videos: db.submissions.length, scorecards: db.scorecards.length, transcripts: db.scorecards.filter(card => card.transcript).length,
+          recordings: db.footage.length, clips: db.clips.length, ledgerRows: db.ledger.length, storageMb: 0 },
+        timeline: timeline(this.now(), videos, money.filter(row => row.type === "FEE"), paid, filter.days),
+        ...rankings(db, videos, money, paid),
+      };
+    });
   }
 
   mySubmissions() {
@@ -647,6 +680,9 @@ function find<T extends { id: string }>(rows: T[], id: string, what: string): T 
   return row;
 }
 
+// The HypeUp team demo account (the api keeps it in team_users).
+const TEAM: User = { id: "usr_team_hypeup", role: "ADMIN", displayName: "HypeUp team" };
+
 // Metrics, same definitions as apps/api/hypeup_api/results.py.
 function reasons(db: Db, rejected: Submission[]): RejectionReason[] {
   const counts = new Map<string, number>();
@@ -714,5 +750,43 @@ function summarize(db: Db, campaigns: Campaign[], totals = false, since?: string
     ...(views !== undefined && { views, ...(spent && { emvPerEuroSpent: Math.round(100 * emvEur / spent) / 100 }),
       ...(views && { costPer1000ViewsEur: cents(spent * 1000 / views) }) }),
     emvEur, recordings: db.footage.filter(row => ids.has(row.campaignId)).length, clips: db.clips.filter(row => ids.has(row.campaignId)).length,
+  };
+}
+
+/** Leaderboards, same rules as the api: creators by earnings, brands by spend, events by paid videos. */
+function rankings(db: Db, videos: Submission[], money: LedgerEntry[], paid: Set<string | undefined>) {
+  const add = (map: Map<string, number>, key: string, n: number) => map.set(key, (map.get(key) ?? 0) + n);
+  const earned = new Map<string, number>(), spent = new Map<string, number>(), sent = new Map<string, number>();
+  const paidBy = new Map<string, number>(), paidEvent = new Map<string, number>(), received = new Map<string, number>();
+  const passed = new Map<string, number>(), rejected = new Map<string, number>();
+  for (const row of money) {
+    if (row.type === "RELEASE" && row.influencerId) add(earned, row.influencerId, row.amountEur);
+    if (row.type === "RELEASE" || row.type === "FEE") add(spent, row.campaignId, row.amountEur);
+  }
+  for (const row of videos) {
+    add(sent, row.influencerId, 1); add(received, row.campaignId, 1);
+    if (paid.has(row.id)) { add(paidBy, row.influencerId, 1); add(paidEvent, row.campaignId, 1); }
+    if (row.status === "VERIFIED") add(passed, row.influencerId, 1);
+    if (row.status === "REJECTED") add(rejected, row.influencerId, 1);
+  }
+  const get = (map: Map<string, number>, key: string) => map.get(key) ?? 0;
+  const brandName = (id: string) => db.users.find(user => user.id === id)?.displayName ?? id;
+  const brands = [...new Set(db.campaigns.map(row => row.brandId))].map(brandId => {
+    const events = db.campaigns.filter(row => row.brandId === brandId);
+    return { brandId, name: brandName(brandId), events: events.length,
+      videosPaid: events.reduce((n, row) => n + get(paidEvent, row.id), 0), spentEur: cents(events.reduce((n, row) => n + get(spent, row.id), 0)) };
+  }).sort((a, b) => b.spentEur - a.spentEur || b.videosPaid - a.videosPaid).slice(0, 5);
+  return {
+    topCreators: db.influencers.filter(row => sent.has(row.id))
+      .sort((a, b) => get(earned, b.id) - get(earned, a.id) || get(paidBy, b.id) - get(paidBy, a.id) || get(sent, b.id) - get(sent, a.id))
+      .slice(0, 5).map(row => {
+        const decided = get(passed, row.id) + get(rejected, row.id);
+        return { influencerId: row.id, handle: row.handle, platform: row.platform, videosSent: get(sent, row.id), videosPaid: get(paidBy, row.id),
+          earnedEur: cents(get(earned, row.id)), ...(decided && { passRatePct: Math.round(1000 * get(passed, row.id) / decided) / 10 }) };
+      }),
+    topBrands: brands,
+    topEvents: [...db.campaigns].sort((a, b) => get(paidEvent, b.id) - get(paidEvent, a.id) || get(received, b.id) - get(received, a.id))
+      .slice(0, 5).map(row => ({ campaignId: row.id, title: row.title, brandName: brandName(row.brandId),
+        videosReceived: get(received, row.id), videosPaid: get(paidEvent, row.id), spentEur: cents(get(spent, row.id)) })),
   };
 }

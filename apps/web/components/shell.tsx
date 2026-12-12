@@ -30,6 +30,9 @@ const LINKS = {
     { href: "/influencer/wallet", label: "Wallet", icon: Wallet },
     { href: "/influencer/analytics", label: "Analytics", icon: ChartBar },
   ],
+  ADMIN: [
+    { href: "/admin", label: "Platform", icon: ChartBar },
+  ],
 };
 
 export function Shell({ role, children }: { role: AccountRole; children: ReactNode }) {

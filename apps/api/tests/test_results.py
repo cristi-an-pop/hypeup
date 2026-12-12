@@ -105,3 +105,26 @@ def test_analytics_filters_and_timeline(client):
         "date": today, "videos": 1, "paid": 1, "rejected": 0, "waiting": 0, "amountEur": 90.0}
     other = client.get("/influencers/me/analytics", params={"campaignId": "cmp_missing"}, headers=auth(client, "usr_inf_andrei"))
     assert other.status_code == 404
+
+
+def test_platform_analytics_for_the_team_only(client):
+    from contracts.schemas import PlatformAnalytics
+    submit(client, "usr_inf_andrei")
+    submit(client, "usr_inf_vlad", caption="Energie la Sunwave cu VOLT! #ad")
+    team = auth(client, "usr_team_hypeup")
+    me = client.get("/me", headers=team).json()
+    assert me["user"]["role"] == "ADMIN" and "influencer" not in me
+    body = client.get("/platform/analytics", params={"days": 7}, headers=team).json()
+    PlatformAnalytics.model_validate(body)
+    assert (body["videosReceived"], body["videosPaid"], body["videosRejected"]) == (2, 1, 1)
+    assert (body["paidToCreatorsEur"], body["feesEur"], body["passRatePct"]) == (90.0, 10.0, 50.0)
+    assert body["brands"] >= 1 and body["creators"] >= 4 and body["events"] >= 1
+    assert body["data"]["videos"] == 2 and body["data"]["scorecards"] == 2 and body["data"]["storageMb"] >= 0
+    assert len(body["timeline"]) == 7 and body["timeline"][-1]["amountEur"] == 10.0
+    assert {p["platform"] for p in body["platforms"]} == {"TIKTOK", "INSTAGRAM"} and len(body["topTags"]) <= 6
+    assert body["topCreators"][0]["handle"] == "@andrei.vibes" and body["topCreators"][0]["earnedEur"] == 90.0
+    assert body["topCreators"][0]["passRatePct"] == 100.0 and len(body["topCreators"]) == 2
+    assert body["topBrands"][0]["name"] == "VOLT Energy" and body["topBrands"][0]["spentEur"] == 100.0
+    assert body["topEvents"][0]["campaignId"] == EVENT and body["topEvents"][0]["videosPaid"] == 1
+    for user in ("usr_brand_volt", "usr_inf_andrei"):
+        assert client.get("/platform/analytics", headers=auth(client, user)).status_code == 403

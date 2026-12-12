@@ -1,6 +1,6 @@
 import type {
   AspectRatio, BlindOffer, BrandAnalytics, Campaign, CampaignRules, ClipMode, ClipVisibility, EventClip, Footage,
-  AuditScorecard, Influencer, InfluencerAnalytics, LedgerEntry, ReframeMethod, SocialPlatform, Submission,
+  AuditScorecard, Influencer, InfluencerAnalytics, LedgerEntry, PlatformAnalytics, ReframeMethod, SocialPlatform, Submission,
   SuggestedInfluencer, Tag, User,
 } from "@contracts/types";
 import { ApiError } from "./errors";
@@ -61,6 +61,8 @@ export interface Api {
   mySubmissions(): Promise<Submission[]>;
   brandAnalytics(filter?: AnalyticsFilter): Promise<BrandAnalytics>;
   influencerAnalytics(filter?: AnalyticsFilter): Promise<InfluencerAnalytics>;
+  /** HypeUp team only: the whole marketplace. */
+  platformAnalytics(filter?: AnalyticsFilter): Promise<PlatformAnalytics>;
   uploadFootage(campaignId: string, video: File): Promise<Footage>;
   footage(campaignId: string): Promise<Footage[]>;
   makeClips(footageId: string, mode: ClipMode, options?: MakeClipsOptions): Promise<EventClip[]>;
@@ -146,6 +148,7 @@ const httpApi: Api = {
   mySubmissions: () => call("GET", "/influencers/me/submissions"),
   brandAnalytics: filter => call("GET", "/brands/me/analytics" + query(filter)),
   influencerAnalytics: filter => call("GET", "/influencers/me/analytics" + query(filter)),
+  platformAnalytics: filter => call("GET", "/platform/analytics" + query({ days: filter?.days })),
   uploadFootage: (key, video) => call("POST", `/campaigns/${id(key)}/footage`, upload("video", video)),
   footage: key => call("GET", `/campaigns/${id(key)}/footage`),
   makeClips: (key, mode, options) => call<EventClip[]>("POST", `/footage/${id(key)}/clips`, { mode, ...options }),

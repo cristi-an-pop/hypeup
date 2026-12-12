@@ -10,7 +10,7 @@ import {
   ArrowsOutSimple, SealCheck, TiktokLogo, UsersThree, Wallet, FilmStrip, X, List,
 } from "@phosphor-icons/react";
 import type { AccountRole } from "@contracts/types";
-import { ACCOUNTS } from "@/lib/accounts";
+import { ACCOUNTS, TEAM_ACCOUNT } from "@/lib/accounts";
 import { api, writeSession } from "@/lib/api";
 import { PLATFORM } from "@/lib/format";
 import { useAction } from "@/lib/hooks";
@@ -96,7 +96,7 @@ export function Landing() {
   const { busy, message, run } = useAction();
   const signIn = (userId: string, role: AccountRole) => run(async () => {
     writeSession(await api.login(userId));
-    router.push(role === "BRAND" ? "/brand" : "/influencer");
+    router.push(role === "BRAND" ? "/brand" : role === "ADMIN" ? "/admin" : "/influencer");
   });
 
   function accounts(role: AccountRole) {
@@ -153,6 +153,8 @@ export function Landing() {
             {accounts("INFLUENCER")}
           </section>
         </div>
+        <p className="team-entry">HypeUp team? <button type="button" className="text-button" disabled={busy}
+          onClick={() => signIn(TEAM_ACCOUNT, "ADMIN")}>Open the platform view</button></p>
         {message && <p className="error" role="alert">{message}</p>}
       </section>
     </main>

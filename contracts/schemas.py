@@ -39,7 +39,7 @@ def to_cents(value: Decimal) -> Decimal:
     return value.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
-AccountRole = Literal["BRAND", "INFLUENCER"]
+AccountRole = Literal["BRAND", "INFLUENCER", "ADMIN"]  # ADMIN: HypeUp team (team_users table), Platform page only
 # NEEDS_REVIEW: no rule failed but at least one could not be checked (provider error); a person decides.
 # AWAITING_METRICS: content rules passed; views are re-checked daily until they reach minViews or Submission.metricsDeadline.
 AuditStatus = Literal["PENDING", "AUDITING", "AWAITING_METRICS", "VERIFIED", "REJECTED", "NEEDS_REVIEW"]
@@ -558,6 +558,89 @@ class TimelinePoint(BaseModel):
     rejected: Count
     waiting: Count
     amountEur: Eur  # brand: spent that day (payouts + fees); influencer: earned that day (net)
+
+
+class TagCount(BaseModel):
+    tag: Tag
+    events: Count  # events that use the tag
+    creators: Count  # creator profiles with the tag
+
+
+class PlatformCount(BaseModel):
+    platform: SocialPlatform
+    creators: Count
+    videos: Count  # videos received from that platform
+
+
+class DataInventory(BaseModel):
+    """What HypeUp stores, counted. The "quantify our data" view for the team."""
+    accounts: Count  # brand and influencer accounts
+    creatorProfiles: Count
+    events: Count
+    offers: Count
+    videos: Count
+    scorecards: Count  # one per checked video: every rule result, metrics, frames
+    transcripts: Count  # scorecards with a spoken transcript
+    recordings: Count
+    clips: Count
+    ledgerRows: Count
+    storageMb: float  # uploaded and generated media on disk
+
+
+class CreatorRank(BaseModel):
+    influencerId: str
+    handle: str
+    platform: SocialPlatform
+    videosSent: Count
+    videosPaid: Count
+    earnedEur: Eur  # net, in the period
+    passRatePct: Optional[float] = None
+
+
+class BrandRank(BaseModel):
+    brandId: str
+    name: str
+    events: Count
+    videosPaid: Count
+    spentEur: Eur  # payouts + fees in the period
+
+
+class EventRank(BaseModel):
+    campaignId: str
+    title: str
+    brandName: str
+    videosReceived: Count
+    videosPaid: Count
+    spentEur: Eur
+
+
+class PlatformAnalytics(BaseModel):
+    """GET /platform/analytics?days= (HypeUp team only). Same period rule as the other Analytics pages."""
+    brands: Count
+    creators: Count
+    events: Count
+    openEvents: Count
+    videosReceived: Count
+    videosPaid: Count
+    videosRejected: Count
+    videosWaiting: Count
+    passRatePct: Optional[float] = None  # passed / (passed + rejected)
+    avgCheckSec: Optional[float] = None
+    budgetEur: Eur  # every budget and top-up brands put in (all time)
+    heldEur: Eur  # still held in open and closed events
+    paidToCreatorsEur: Eur  # RELEASE in the period
+    feesEur: Eur  # platform revenue in the period (FEE)
+    refundedEur: Eur  # returned to brands (all time)
+    clips: Count
+    recordings: Count
+    topRejectionReasons: List[RejectionReason]
+    topTags: List[TagCount]  # most used first, at most 6
+    platforms: List[PlatformCount]
+    data: DataInventory
+    timeline: List["TimelinePoint"]  # amountEur = platform fees that day
+    topCreators: List[CreatorRank] = Field(default_factory=list)  # by earnings, then paid videos; at most 5
+    topBrands: List[BrandRank] = Field(default_factory=list)  # by spend; at most 5
+    topEvents: List[EventRank] = Field(default_factory=list)  # by paid videos, then received; at most 5
 
 
 class BrandAnalytics(BaseModel):

@@ -1,0 +1,98 @@
+"use client";
+
+import { useState } from "react";
+import type { PlatformAnalytics } from "@contracts/types";
+import { api, isMock, type AnalyticsFilter } from "@/lib/api";
+import { count, eur, PLATFORM } from "@/lib/format";
+import { useLoad } from "@/lib/hooks";
+import { Filters, periodNote, Reasons, Stats } from "./analytics";
+import { MoneyChart, VideosChart } from "./charts";
+import { Waiting } from "./ui";
+
+/** HypeUp team → Platform: the whole marketplace, its revenue, quality, niches and the data HypeUp holds. */
+export function PlatformScreen() {
+  const [filter, setFilter] = useState<AnalyticsFilter>({ days: 30 });
+  const { data, error, reload } = useLoad(() => api.platformAnalytics(filter), `platform:${JSON.stringify(filter)}`, 10000);
+  const header = <div className="page-header"><div><h1>Platform</h1><p className="muted">Everything on HypeUp, for the team. Brands and creators never see this page.</p></div></div>;
+  const filters = <Filters filter={filter} onChange={setFilter} />;
+  if (!data) return <>{header}{filters}<Waiting error={error} retry={reload} what="Loading platform analytics…" /></>;
+  const p: PlatformAnalytics = data;
+  const note = `${isMock ? "Demo data · " : ""}${periodNote(filter)}`;
+  return <>
+    {header}
+    {filters}
+    <section className="panel chart-row">
+      <VideosChart points={p.timeline} />
+      <MoneyChart points={p.timeline} title="Platform fees per day" />
+    </section>
+    <Stats title="Marketplace" note="now · clips in the selected period" stats={[
+      ["Brands", count(p.brands)],
+      ["Creators", count(p.creators), "creator profiles"],
+      ["Events", count(p.events), `${count(p.openEvents)} open`],
+      ["Clips generated", count(p.clips), `from ${count(p.recordings)} ${p.recordings === 1 ? "recording" : "recordings"}`],
+    ]} />
+    <Stats title="Money" note={note} stats={[
+      ["Platform revenue", eur(p.feesEur), "fees on paid videos"],
+      ["Paid to creators", eur(p.paidToCreatorsEur)],
+      ["Held for brands", eur(p.heldEur), "now, across all events"],
+      ["Brand budgets", eur(p.budgetEur), `all time · ${eur(p.refundedEur)} returned`],
+    ]} />
+    <Stats title="Video quality" note={note} stats={[
+      ["Received", count(p.videosReceived)],
+      ["Paid", count(p.videosPaid)],
+      ["Rejected", count(p.videosRejected)],
+      ["Pass rate", p.passRatePct === undefined ? "—" : `${p.passRatePct}%`, p.avgCheckSec === undefined ? undefined : `${p.avgCheckSec} s average review`],
+    ]} />
+    <section className="panel stack">
+      <div className="between"><h2>Leaderboards</h2><span className="muted">{note}</span></div>
+      <div className="leaderboards">
+        <Board title="Top creators" note="by earnings" empty="No videos in this period."
+          head={["Creator", "Sent", "Paid", "Pass rate", "Earned"]}
+          rows={p.topCreators.map(row => [`${row.handle} · ${PLATFORM[row.platform]}`, count(row.videosSent), count(row.videosPaid),
+            row.passRatePct === undefined ? "—" : `${row.passRatePct}%`, eur(row.earnedEur)])} />
+        <Board title="Top brands" note="by spend" empty="No brands yet."
+          head={["Brand", "Events", "Paid videos", "Spent"]}
+          rows={p.topBrands.map(row => [row.name, count(row.events), count(row.videosPaid), eur(row.spentEur)])} />
+        <Board title="Top events" note="by paid videos" empty="No events yet."
+          head={["Event", "Received", "Paid", "Spent"]}
+          rows={p.topEvents.map(row => [`${row.title} · ${row.brandName}`, count(row.videosReceived), count(row.videosPaid), eur(row.spentEur)])} />
+      </div>
+    </section>
+    <Reasons title="Top rejection reasons" reasons={p.topRejectionReasons} empty="No rejected videos in this period." />
+    <div className="chart-row">
+      <section className="panel stack">
+        <h2>Niches</h2>
+        {p.topTags.length ? <div className="table-scroll"><table>
+          <thead><tr><th>Tag</th><th className="amount">Events</th><th className="amount">Creators</th></tr></thead>
+          <tbody>{p.topTags.map(row => <tr key={row.tag}><td>{row.tag}</td><td className="amount">{row.events}</td><td className="amount">{row.creators}</td></tr>)}</tbody>
+        </table></div> : <p className="muted">No tags yet.</p>}
+      </section>
+      <section className="panel stack">
+        <h2>Platforms</h2>
+        <div className="table-scroll"><table>
+          <thead><tr><th>Platform</th><th className="amount">Creators</th><th className="amount">Videos</th></tr></thead>
+          <tbody>{p.platforms.map(row => <tr key={row.platform}><td>{PLATFORM[row.platform]}</td><td className="amount">{row.creators}</td><td className="amount">{row.videos}</td></tr>)}</tbody>
+        </table></div>
+      </section>
+    </div>
+    <Stats title="Data HypeUp holds" note="all time" stats={[
+      ["Accounts", count(p.data.accounts), `${count(p.data.creatorProfiles)} creator profiles`],
+      ["Videos checked", count(p.data.scorecards), `${count(p.data.transcripts)} with a transcript`],
+      ["Events and offers", `${count(p.data.events)} · ${count(p.data.offers)}`],
+      ["Media stored", `${p.data.storageMb.toLocaleString()} MB`, `${count(p.data.recordings)} recordings · ${count(p.data.clips)} clips · ${count(p.data.ledgerRows)} ledger rows`],
+    ]} />
+  </>;
+}
+
+/** One ranked table: position, name, then numbers right-aligned. */
+function Board({ title, note, head, rows, empty }: { title: string; note: string; head: string[]; rows: string[][]; empty: string }) {
+  return <div className="stack tight">
+    <h3>{title} <span className="muted">{note}</span></h3>
+    {rows.length ? <div className="table-scroll"><table>
+      <thead><tr><th>#</th>{head.map((label, i) => <th key={label} className={i ? "amount" : undefined}>{label}</th>)}</tr></thead>
+      <tbody>{rows.map((cells, rank) => <tr key={cells[0]}>
+        <td className="muted">{rank + 1}</td>{cells.map((cell, i) => <td key={i} className={i ? "amount" : undefined}>{cell}</td>)}
+      </tr>)}</tbody>
+    </table></div> : <p className="muted">{empty}</p>}
+  </div>;
+}

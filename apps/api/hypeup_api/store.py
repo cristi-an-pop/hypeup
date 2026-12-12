@@ -39,9 +39,13 @@ class Store:
         return User(id=r["id"], role=r["role"], displayName=r["display_name"], email=r["email"], avatarUrl=r["avatar_url"])
 
     def get_user(self, user_id: str) -> User | None:
+        """A brand or influencer account, or a HypeUp team account (team_users, role ADMIN)."""
         with self.conn() as c:
             r = c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        return self._user(r) if r else None
+            if r:
+                return self._user(r)
+            team = c.execute("SELECT * FROM team_users WHERE id = ?", (user_id,)).fetchone()
+        return User(id=team["id"], role="ADMIN", displayName=team["display_name"]) if team else None
 
     @staticmethod
     def _influencer(r: sqlite3.Row) -> Influencer:
