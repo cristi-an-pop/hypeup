@@ -13,7 +13,7 @@ Start with one uploaded `.mp4`, its caption and the campaign's rules, and return
 | Transcript | 1.2, 1.4, 1.6 | Word timestamps; fuzzy match for phrase, brand name and disclosure | [Content checks](content-checks.md#transcript-with-word-timestamps-rules-12-14-16) |
 | Multimodal check | 1.3, 1.5, 1.6, 1.7 | Frames + transcript + caption + rules in, JSON out: `LogoDetection[]` (0–1000 boxes), sentiment with reason, disclosure, safety findings | [Content checks](content-checks.md#logo-and-product-placement-rule-13) |
 | Metrics | 1.1 | Public post metrics via a scraper, or entered for an upload; ratio and `fraudSuspected` in code | [Metrics and scraping](metrics-and-scraping.md) |
-| Decide and pay | — | All required rules pass → `VERIFIED`, ledger releases the payout minus commission | [Held funds and payouts](escrow-and-payouts.md) |
+| Decide and pay | — | All required rules pass → `VERIFIED`, atomic ledger `RELEASE` of the full payout (commission was charged on top at creation) | [Held funds and payouts](escrow-and-payouts.md) |
 
 Each step writes one `RuleCheckResult` with evidence a reviewer can check: matched words and timestamps, a frame and box, the measured ratio. A failed provider call marks the rule as not checked rather than passed.
 

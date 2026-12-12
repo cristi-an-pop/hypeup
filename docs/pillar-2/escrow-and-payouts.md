@@ -53,4 +53,44 @@ Use one formula for every campaign, show it next to the number, and compare only
 
 ## Hackathon implementation
 
-Keep a ledger in `apps/api`: `FUND` when the campaign is created, `RELEASE` and `COMMISSION` when a submission is verified, `REFUND` for budget left at campaign end. `escrowRemainingEur` is the sum. A later Stripe integration maps `FUND` to the charge and `RELEASE` to a transfer.
+> [2026-12-12 12:01] [@david] Simple atomic ledger in the database, no payment provider. Based on the team's plan, adjusted to fit the contracts and include the commission.
+
+No Stripe for the demo: Connect onboarding and KYC would take hours. Money is simulated in `apps/api`'s database (SQLite now; the same SQL works on Postgres).
+
+### Data
+
+| Where | Field | Meaning |
+| --- | --- | --- |
+| `campaigns` | `budgetEur` | `maxVideos × payoutPerVideoEur` |
+| `campaigns` | `escrowRemainingEur` | Starts equal to `budgetEur`; goes down with each payout |
+| `campaigns` | `payoutPerVideoEur` | Paid per verified video |
+| `users` (influencers) | `walletBalanceEur` | Simulated money received |
+| `ledger_entries` | `id, campaignId, submissionId?, influencerHandle?, type, amountEur, createdAt` | Audit log; `type` is `LOCK`, `FEE`, `RELEASE` or `REFUND` (`LedgerEntry` in `contracts/`) |
+
+Add a unique index on `ledger_entries(submissionId)` for `RELEASE` rows, so one submission can never be paid twice.
+
+### Operations
+
+1. **Create event** (`POST /campaigns`), one transaction:
+   - `escrowRemainingEur = budgetEur`.
+   - Insert `LOCK` for `budgetEur`.
+   - Insert `FEE` for `budgetEur × PLATFORM_FEE_PCT / 100` (`.env`, default 10). The brand pays the fee on top, the way Influee and Insense charge, so influencers receive the full price per video.
+2. **Submission `VERIFIED`**, one transaction:
+   - `UPDATE campaigns SET escrowRemainingEur = escrowRemainingEur - :payout WHERE id = :id AND escrowRemainingEur >= :payout`. If no row changed, the budget is used up: keep the submission `VERIFIED` with `payoutReleasedEur = 0` and show "budget exhausted".
+   - Insert `RELEASE` for the payout. If the unique index rejects it, the submission was already paid: roll back and return the existing result.
+   - `walletBalanceEur += payout` for the influencer; set `AuditScorecard.payoutReleasedEur`.
+3. **Submission `REJECTED`**: no money moves.
+4. **Close event** (only if time remains): insert `REFUND` for `escrowRemainingEur` and set it to 0.
+
+The conditional `UPDATE` plus the unique index make double payments impossible even if the auditor reports the same result twice. No separate `PAID` status is needed.
+
+### What the demo shows
+
+- On the event: "€1,000 held for payouts" with a progress bar (avoid the word "escrow", see above).
+- Live: a clip passes the audit → the event's held amount drops (€1,000 → €900), the influencer's wallet shows +€100, and a `RELEASE` row appears in the transactions table.
+
+### If 20 minutes remain at the end
+
+Put Stripe Checkout in test mode behind a "Fund event" button and write the `LOCK` and `FEE` rows from its success webhook. Test mode moves no real money. [Stripe Checkout](https://docs.stripe.com/payments/checkout) · [Testing](https://docs.stripe.com/testing)
+
+After the hackathon, `LOCK` maps to the brand's charge and `RELEASE` to a Connect transfer (see above).

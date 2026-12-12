@@ -9,7 +9,7 @@ See [Root Status](../../STATUS.md), [Requirements](../pillar-2-verification-escr
 | Requirements | Drafted | Nine rules mapped to `CampaignRules` and fixed `ruleKey`s; submission flow, held funds, popular clips check, zonal popularity, suggest clip. Open decisions listed in the requirements. |
 | Metrics and scraping research | First pass complete | [Apify actors, official APIs, zonal data](metrics-and-scraping.md). Next: confirm Instagram reel view counts and single-URL latency on real posts. |
 | Content checks research | First pass complete | [Transcript, logos, sentiment, safety, cost per audit](content-checks.md). Next: test 10 labelled clips. |
-| Held funds and payouts research | First pass complete | [Stripe Connect, alternatives, EMV](escrow-and-payouts.md). Next: check Romanian individual onboarding in Stripe test mode. |
+| Held funds and payouts | Hackathon design agreed | [Atomic ledger: LOCK, FEE, RELEASE, REFUND](escrow-and-payouts.md#hackathon-implementation); `LedgerEntry` and `walletBalanceEur` in contracts. Next: build in `apps/api`. Stripe Connect stays post-hackathon. |
 | Contract gaps | Applied | `Submission` with caption, `targetProductName`, fixed `RuleKey`s, 9 rules in the mock, Python parity. |
 | `apps/api` and `services/ai-worker` implementation | Not started | Audit endpoint, ledger and mock fallback still to build. |
 
@@ -19,3 +19,4 @@ See [Root Status](../../STATUS.md), [Requirements](../pillar-2-verification-escr
 - [2026-12-12 11:30] [@david] Published three research briefs from documentation only. No provider calls were made and no spend was incurred. Recommended MVP: deterministic checks in code, one transcript, one multimodal call; about $0.003 per 30-second audit at listed prices, unmeasured.
 - [2026-12-12 11:30] [@david] Stripe says it does not provide escrow; use "held funds" or "pay on verification" in the product and pitch.
 - [2026-12-12 11:54] [@david] Applied the contract fixes to `contracts/`: caption input for rules 1.7 and 1.9, product name for 1.3, the nine `RuleKey`s, and Python types for every TypeScript interface. `mock-audit.json` validates with nine rule results.
+- [2026-12-12 12:01] [@david] Adopted the team's simple held-funds ledger: no payment provider, atomic DB transaction on `VERIFIED`. Adjusted: commission charged on top at creation (`FEE`, `PLATFORM_FEE_PCT`), double payment prevented by a conditional update plus a unique `RELEASE` per submission instead of a new `PAID` status, UI says "held" not "escrow".

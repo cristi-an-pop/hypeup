@@ -3,6 +3,7 @@ export type AuditStatus = 'PENDING' | 'AUDITING' | 'VERIFIED' | 'REJECTED';
 export type PipelineMode = 'TRANSCRIPT_TARGETED' | 'MUSIC_ONLY_FALLBACK';
 export type OfferStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED';
 export type SocialPlatform = 'TIKTOK' | 'INSTAGRAM';
+export type LedgerEntryType = 'LOCK' | 'FEE' | 'RELEASE' | 'REFUND';
 
 // One predefined tag list shared by influencer profiles and events (Pillar III).
 // PROVISIONAL contents: edit here and in schemas.py together.
@@ -71,6 +72,7 @@ export interface Influencer {
   avgViews: number;
   engagementRatio: number;
   avatarUrl: string;
+  walletBalanceEur: number; // simulated payouts received
 }
 
 export interface BlindOffer {
@@ -164,4 +166,18 @@ export interface OrganicLead {
   comments: number;
   estimatedMissedEur: number;
   suggestedInviteText: string;
+}
+
+// Simulated held-funds ledger (Pillar II). One row per money movement; shown in the UI transactions table.
+// LOCK: budget held when the event is created. FEE: platform commission charged on top at creation.
+// RELEASE: payout to an influencer when a submission is VERIFIED (at most one per submission).
+// REFUND: unused budget returned to the brand when the event closes.
+export interface LedgerEntry {
+  id: string;
+  campaignId: string;
+  submissionId?: string; // RELEASE only
+  influencerHandle?: string; // RELEASE only
+  type: LedgerEntryType;
+  amountEur: number;
+  createdAt: string;
 }

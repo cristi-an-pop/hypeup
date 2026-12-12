@@ -6,6 +6,7 @@ AuditStatus = Literal["PENDING", "AUDITING", "VERIFIED", "REJECTED"]
 PipelineMode = Literal["TRANSCRIPT_TARGETED", "MUSIC_ONLY_FALLBACK"]
 OfferStatus = Literal["PENDING", "ACCEPTED", "DECLINED"]
 SocialPlatform = Literal["TIKTOK", "INSTAGRAM"]
+LedgerEntryType = Literal["LOCK", "FEE", "RELEASE", "REFUND"]
 
 # One predefined tag list shared by influencer profiles and events (Pillar III).
 # PROVISIONAL contents: edit here and in types.ts together.
@@ -75,6 +76,7 @@ class Influencer(BaseModel):
     avgViews: int
     engagementRatio: float
     avatarUrl: str
+    walletBalanceEur: float = 0.0  # simulated payouts received
 
 
 class BlindOffer(BaseModel):
@@ -170,3 +172,19 @@ class OrganicLead(BaseModel):
     comments: int
     estimatedMissedEur: float
     suggestedInviteText: str
+
+
+class LedgerEntry(BaseModel):
+    """Simulated held-funds ledger row (Pillar II).
+
+    LOCK: budget held when the event is created. FEE: platform commission charged on top at creation.
+    RELEASE: payout to an influencer when a submission is VERIFIED (at most one per submission).
+    REFUND: unused budget returned to the brand when the event closes.
+    """
+    id: str
+    campaignId: str
+    submissionId: Optional[str] = None  # RELEASE only
+    influencerHandle: Optional[str] = None  # RELEASE only
+    type: LedgerEntryType
+    amountEur: float
+    createdAt: str
