@@ -31,10 +31,15 @@ def _sqlite_path(url: str) -> Path:
     return path if path.is_absolute() else REPO_ROOT / path
 
 
+def _uploads_path(raw: str) -> Path:
+    path = Path(raw.strip())
+    return path if path.is_absolute() else REPO_ROOT / path
+
+
 @dataclass
 class Settings:
     database_path: Path = field(default_factory=lambda: _sqlite_path(env("DATABASE_URL", "sqlite:///./hypeup.db")))
-    uploads_dir: Path = field(default_factory=lambda: REPO_ROOT / "uploads")
+    uploads_dir: Path = field(default_factory=lambda: _uploads_path(env("UPLOADS_DIR", "uploads")))
     ai_worker_url: str = field(default_factory=lambda: env("AI_WORKER_URL", "http://localhost:8001"))
     # worker: call the ai-worker (audit, clips, tag suggestions), falling back to offline results if it fails;
     # mock: never call it.
