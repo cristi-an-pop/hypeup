@@ -254,7 +254,7 @@ class Store:
     # ---- footage and clips (Pillar I)
     def insert_footage(self, f: Footage) -> None:
         with self.conn() as c:
-            c.execute("INSERT INTO footage VALUES (?, ?, ?, ?, ?)",
+            c.execute("INSERT INTO footage (id, campaign_id, video_url, duration_sec, uploaded_at) VALUES (?, ?, ?, ?, ?)",
                       (f.id, f.campaignId, f.videoUrl, f.durationSec, f.model_dump(mode="json")["uploadedAt"]))
 
     def get_footage(self, footage_id: str) -> Footage | None:
@@ -282,6 +282,10 @@ class Store:
     def save_clip(self, clip: EventClip) -> None:
         with self.conn() as c:
             c.execute("UPDATE clips SET doc = ? WHERE id = ?", (clip.model_dump_json(), clip.id))
+
+    def delete_clip(self, clip_id: str, campaign_id: str) -> bool:
+        with self.conn() as c:
+            return c.execute("DELETE FROM clips WHERE id = ? AND campaign_id = ?", (clip_id, campaign_id)).rowcount == 1
 
     def get_clip(self, clip_id: str) -> EventClip | None:
         with self.conn() as c:

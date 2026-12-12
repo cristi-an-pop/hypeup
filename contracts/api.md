@@ -90,6 +90,7 @@ On a finished audit the api, in one database transaction:
 | `POST /footage/{id}/clips` | BRAND owner | `{ mode: ClipMode, aspectRatio?: AspectRatio, maxClips?: number }` | `EventClip[]` | Calls ai-worker `/clips`. Sponsor mode uses the event's logo. Defaults: `9:16`, 3 clips. |
 | `GET /campaigns/{id}/clips` | any | — | `EventClip[]` | Influencers browse clips to post (Pillar II "suggest clip"). |
 | `PATCH /clips/{id}` | BRAND owner | `{ hookText?, startSec?, endSec? }` | `EventClip` | Re-renders the clip. Length must stay 7–15 s. |
+| `DELETE /clips/{id}` | BRAND owner | — | `204 No Content` | [2026-12-12 20:10] [@dorianpop1512@gmail.com] Removes a clip from the event library. |
 
 ### Popular clips check (Pillar II, Pro)
 

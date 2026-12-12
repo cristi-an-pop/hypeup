@@ -33,6 +33,12 @@
 ## Done
 | Git User | Lane | Summary | Commit / Tag | Completed |
 | :--- | :--- | :--- | :--- | :--- |
+| @dorianpop1512@gmail.com | SWE 1 — Web | [2026-12-12 20:41] [@dorianpop1512@gmail.com] Show saved clips on completion and limit stalled polling requests. Verified the same browser tab updates while an earlier clip-list request is delayed. Web tests and production build passed. | working-tree | 2026-12-12 20:41 |
+| @dorianpop1512@gmail.com | SWE 1 — Web | [2026-12-12 20:18] [@dorianpop1512@gmail.com] Restored the Clips grid with loading cards alongside playable clips and added owner-only clip deletion. Browser, loading-state render check, API and web tests, and production build passed. | working-tree | 2026-12-12 20:18 |
+| @dorianpop1512@gmail.com | SWE 1 — Web | [2026-12-12 20:01] [@dorianpop1512@gmail.com] Published the Organic Discovery UI preview on main. Verified remote SHA, production build, typecheck, nine tests and browser interactions. | 2ecf033 | 2026-12-12 20:01 |
+| @dorianpop1512@gmail.com | SWE 1 — Web | [2026-12-12 19:56] [@dorianpop1512@gmail.com] Keep progress and ready previews visible during a camera or TikTok live and open Clip Studio after final processing. Simulated UI states, web tests and production build passed. | working-tree | 2026-12-12 19:56 |
+| @dorianpop1512@gmail.com | SWE 1 — Web | [2026-12-12 19:41] [@dorianpop1512@gmail.com] Clip Studio shows the full source recording timeline with proportional, selectable clip ranges. Demo browser flow, web tests, typecheck and production build passed. | working-tree | 2026-12-12 19:41 |
+| @dorianpop1512@gmail.com | SWE 1 — Web | [2026-12-12 18:05] [@dorianpop1512@gmail.com] Added local Discovery preview with sample posts, filters, shortlist, rule explanations and an editable invitation preview. No integration. Browser, typecheck, tests and build passed. | feat/web-discovery-preview | 2026-12-12 18:05 |
 | @Cristian Andrei Pop | Setup | Added `AGENTS.md`, `STATUS.md`, `DECISIONS.md`, `contracts/`, and attribution hook | bootstrap | 2026-12-12 10:23 |
 | @Cristian Andrei Pop | Docs / Pillar I | Audited Pillar I docs, cut deprecated/unverified claims, and aligned repo configs | working-tree | 2026-12-12 10:37 |
 | @dorianpop1512@gmail.com | P1 demo | [2026-12-12 10:54] [@dorianpop1512@gmail.com] Paused by request. Saved the [rehearsal handoff](docs/pillar-1/STATUS.md) and generated fallback media. Coca-Cola footage validation is pending. | feat/pillar-1-demo-audit | 2026-12-12 10:54 |

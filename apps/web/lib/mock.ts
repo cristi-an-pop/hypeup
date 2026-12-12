@@ -279,6 +279,16 @@ export class MockApi implements Api {
     return this.change(db => Object.assign(find(db.clips, id, "clip"), { hookText: change.hookText || undefined }), 700);
   }
 
+  deleteClip(id: string) {
+    return this.change((db, user) => {
+      const clip = find(db.clips, id, "clip");
+      if (find(db.campaigns, clip.campaignId, "event").brandId !== user.id) {
+        throw new ApiError(403, "FORBIDDEN", "This clip belongs to another brand's event");
+      }
+      db.clips = db.clips.filter(row => row.id !== id);
+    });
+  }
+
   private record(db: Db, campaignId: string, type: "LOCK" | "RELEASE" | "FEE", amountEur: number, submission?: Submission) {
     db.ledger.push({
       id: newId("led"), campaignId, type, amountEur, createdAt: this.stamp(),

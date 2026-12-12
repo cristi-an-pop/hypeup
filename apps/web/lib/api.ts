@@ -40,6 +40,7 @@ export interface Api {
   makeClips(footageId: string, mode: ClipMode): Promise<EventClip[]>;
   clips(campaignId: string): Promise<EventClip[]>;
   editClip(id: string, change: { hookText: string }): Promise<EventClip>;
+  deleteClip(id: string): Promise<void>;
 }
 
 const BASE = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
@@ -57,12 +58,13 @@ export const writeSession = (session: Session) => sessionStorage.setItem(SESSION
 /** Files served by the api come back as /media/... paths. */
 export const serverUrl = (url: string) => url.startsWith("/media/") ? BASE + url : url;
 
-async function call<T>(method: string, path: string, body?: object | FormData): Promise<T> {
+async function call<T>(method: string, path: string, body?: object | FormData, options?: Pick<RequestInit, "cache" | "signal">): Promise<T> {
   const token = readSession()?.token;
   const form = body instanceof FormData;
   let response: Response;
   try {
     response = await fetch(BASE + path, {
+      ...options,
       method,
       headers: { ...(token && { Authorization: `Bearer ${token}` }), ...(body && !form && { "Content-Type": "application/json" }) },
       body: form ? body : body && JSON.stringify(body),
@@ -71,6 +73,7 @@ async function call<T>(method: string, path: string, body?: object | FormData): 
     throw new ApiError(0, "OFFLINE", "Can’t reach the HypeUp server. Check that it’s running, then try again.");
   }
   const reply = await response.json().catch(() => null);
+  options?.signal?.throwIfAborted();
   if (!response.ok) {
     const error = reply?.error;
     throw new ApiError(response.status, error?.code ?? "HTTP_ERROR", error?.message ?? `The server answered with an error (${response.status}).`, error?.details);
@@ -116,8 +119,11 @@ const httpApi: Api = {
   myLedger: () => call("GET", "/influencers/me/ledger"),
   uploadFootage: (key, video) => call("POST", `/campaigns/${id(key)}/footage`, upload("video", video)),
   makeClips: async (key, mode) => (await call<EventClip[]>("POST", `/footage/${id(key)}/clips`, { mode })).filter(showsLogo),
-  clips: async key => (await call<EventClip[]>("GET", `/campaigns/${id(key)}/clips`)).filter(showsLogo),
+  clips: async key => (await call<EventClip[]>("GET", `/campaigns/${id(key)}/clips`, undefined, {
+    cache: "no-store", signal: AbortSignal.timeout(10_000),
+  })).filter(showsLogo),
   editClip: (key, change) => call("PATCH", `/clips/${id(key)}`, change),
+  deleteClip: key => call("DELETE", `/clips/${id(key)}`),
 };
 
 export const api: Api = isMock ? new MockApi(() => readSession()?.token) : httpApi;
