@@ -264,6 +264,9 @@ def test_hooks_come_from_the_words_spoken_in_each_moment(monkeypatch):
     async def no_logo(**_):
         return gemini_adapter.FrameAuditResult([], False, "", "", 0.0, 0, 0)
 
+    async def no_framing(**_):
+        return {"brands": [], "subjectBox": None}
+
     async def cannot_watch(*_):
         raise RuntimeError("Gemini is busy")
 
@@ -271,6 +274,7 @@ def test_hooks_come_from_the_words_spoken_in_each_moment(monkeypatch):
     monkeypatch.setattr(deepgram_adapter, "transcribe_video", transcribe)
     monkeypatch.setattr(gemini_adapter, "classify_clip_candidates", classify)
     monkeypatch.setattr(gemini_adapter, "audit_single_frame", no_logo)
+    monkeypatch.setattr(gemini_adapter, "detect_clip_framing_targets", no_framing)
     for mode in ("HIGHLIGHTS", "SPONSOR"):
         resp = TestClient(app).post("/clips", json=_clips_request(mode, "foot_spoken"))
         assert resp.status_code == 200, resp.text
@@ -318,13 +322,18 @@ def _watching(monkeypatch, moments):
     monkeypatch.setenv("MOCK_AI", "false")
     monkeypatch.setenv("GEMINI_API_KEY", "test")
     monkeypatch.setenv("DEEPGRAM_API_KEY", "")
+    monkeypatch.setenv("CLIPS_USE_WATCH", "true")
     sent = []
 
     async def find(video, duration_sec, sounds, max_moments):
         sent.append(video)
         return moments
 
+    async def no_framing(**_):
+        return {"brands": [], "subjectBox": None}
+
     monkeypatch.setattr(gemini_adapter, "find_moments", find)
+    monkeypatch.setattr(gemini_adapter, "detect_clip_framing_targets", no_framing)
     return sent
 
 
@@ -424,3 +433,363 @@ def test_yamnet_graceful_fallback_when_unavailable(monkeypatch, tmp_path):
         assert resp.status_code == 200, resp.text
         clips = [EventClip.model_validate(item) for item in resp.json()]
         assert len(clips) == 3
+
+
+def test_speech_utterance_boundary_snapping():
+    from types import SimpleNamespace
+
+    words = [
+        SimpleNamespace(word="Bună", start=11.4, end=11.8),
+        SimpleNamespace(word="seara", start=11.9, end=12.4),
+        SimpleNamespace(word="București", start=12.5, end=13.5),
+        SimpleNamespace(word="suntem", start=13.7, end=14.5),
+        SimpleNamespace(word="împreună!", start=14.6, end=15.8),
+        # >= 0.7s pause -> distinct utterance
+        SimpleNamespace(word="Mâinile", start=27.0, end=27.6),
+        SimpleNamespace(word="sus!", start=27.7, end=28.3),
+    ]
+    utterances = clips_pipeline.group_utterances(words, pause_threshold=0.7, max_duration=12.0)
+    assert len(utterances) == 2
+    assert utterances[0].text == "Bună seara București suntem împreună!"
+    assert utterances[1].text == "Mâinile sus!"
+
+    blocks = clips_pipeline.build_timeline_blocks(duration_sec=40.0, bin_sec=2.0, words=words)
+    cands = clips_pipeline.build_wsc_candidate_windows(
+        duration_sec=40.0,
+        timeline_blocks=blocks,
+        utterances=utterances,
+        loudness_peaks=[(5.0, -8.0)],
+        loudness_jumps=[],
+        scene_changes=[],
+    )
+    speech_cands = [c for c in cands if c.trigger_source == "SPEECH_UTTERANCE"]
+    assert speech_cands
+    top_speech = speech_cands[0]
+    # Exact 0.8s lead-in and 1.8s reaction tail around [11.4, 15.8] -> [10.6, 17.6]
+    assert top_speech.start_sec <= 10.61
+    assert top_speech.end_sec >= 17.59
+    assert 7.0 <= (top_speech.end_sec - top_speech.start_sec) <= 15.0
+    assert "Bună seara București suntem împreună!" in top_speech.transcript_snippet
+
+
+def test_loudness_contrast_detects_quiet_to_loud_drop():
+    # Quiet buildup in bins 0..5 (~ -34 LUFS), sharp beat drop at bin 6 (t=12s, -10.5 LUFS)
+    bin_lufs = {
+        0: -32.0,
+        1: -33.0,
+        2: -34.0,
+        3: -34.5,
+        4: -34.0,
+        5: -34.0,
+        6: -10.5,
+        7: -11.0,
+        8: -12.0,
+    }
+    jumps = clips_pipeline.compute_loudness_jumps(bin_lufs, bin_sec=2.0, min_delta=2.5)
+    assert jumps
+    jump_t, jump_delta = jumps[0]
+    assert jump_t == 12.0
+    assert jump_delta == 23.5
+
+    blocks = clips_pipeline.build_timeline_blocks(duration_sec=36.0, bin_sec=2.0, bin_lufs=bin_lufs)
+    assert blocks[6].start_sec == 12.0
+    assert blocks[6].loudness_delta == 23.5
+
+    cands = clips_pipeline.build_wsc_candidate_windows(
+        duration_sec=36.0,
+        timeline_blocks=blocks,
+        utterances=[],
+        loudness_peaks=[(12.5, -10.5)],
+        loudness_jumps=jumps,
+        scene_changes=[],
+    )
+    drop_cands = [c for c in cands if c.trigger_source == "LOUDNESS_DROP"]
+    assert drop_cands
+    # Asymmetric WSC framing: 3.5s buildup + 6.5s climax around t=12.0 -> [8.5, 18.5]
+    assert drop_cands[0].start_sec == 8.5
+    assert drop_cands[0].end_sec == 18.5
+    assert drop_cands[0].loudness_delta == 23.5
+
+
+def test_diversity_selection_protects_speech_from_loudness_peaks():
+    cands = [
+        clips_pipeline.CandidateWindow(
+            window_id="w1",
+            start_sec=0.0,
+            end_sec=10.0,
+            source_signal="loudness",
+            signal_strength=98.0,
+            trigger_source="LOUDNESS_PEAK",
+            reason_tag="CROWD_PEAK",
+            selected_rank=1,
+            keep=True,
+        ),
+        clips_pipeline.CandidateWindow(
+            window_id="w2",
+            start_sec=12.0,
+            end_sec=22.0,
+            source_signal="loudness",
+            signal_strength=95.0,
+            trigger_source="LOUDNESS_PEAK",
+            reason_tag="CROWD_PEAK",
+            selected_rank=2,
+            keep=True,
+        ),
+        clips_pipeline.CandidateWindow(
+            window_id="w3",
+            start_sec=24.0,
+            end_sec=34.0,
+            source_signal="yamnet",
+            signal_strength=92.0,
+            trigger_source="YAMNET_CHEERING",
+            reason_tag="CROWD_PEAK",
+            selected_rank=3,
+            keep=True,
+        ),
+        clips_pipeline.CandidateWindow(
+            window_id="w4",
+            start_sec=36.0,
+            end_sec=46.0,
+            source_signal="speech",
+            signal_strength=65.0,
+            trigger_source="SPEECH_UTTERANCE",
+            reason_tag="ARTIST_SPEECH",
+            selected_rank=4,
+            keep=True,
+        ),
+    ]
+    chosen = clips_pipeline.select_non_overlapping(
+        candidates=cands,
+        max_clips=3,
+        duration_sec=50.0,
+        mode="HIGHLIGHTS",
+        backfill=False,
+        enforce_diversity=True,
+    )
+    assert len(chosen) == 3
+    assert any(c.trigger_source == "SPEECH_UTTERANCE" and c.reason_tag == "ARTIST_SPEECH" for c in chosen)
+
+
+def test_reframe_highlights_brand_and_wide_subject():
+    # Off-center left Coca-Cola logo in HIGHLIGHTS mode on 1024x576 shifts crop window to x=0
+    plan_logo = reframe_pipeline.choose_reframe_plan(
+        1024, 576, aspect_ratio="9:16", mode="HIGHLIGHTS", logo_box=(256, 0, 399, 281)
+    )
+    assert plan_logo.method == "LOGO_AWARE_CROP"
+    assert plan_logo.crop_box_px is not None
+    assert plan_logo.crop_box_px[0] == 0
+
+    # Wide multi-brand union spanning left Coca-Cola + right Harman Kardon falls back to FIT_BLUR_PAD
+    plan_wide = reframe_pipeline.choose_reframe_plan(
+        1024, 576, aspect_ratio="9:16", mode="HIGHLIGHTS", logo_box=(256, 0, 672, 835)
+    )
+    assert plan_wide.method == "FIT_BLUR_PAD"
+    assert plan_wide.uses_filter_complex is True
+
+    # Wide subject in HIGHLIGHTS also preserves entire frame with blurred padding
+    plan_wide_subj = reframe_pipeline.choose_reframe_plan(
+        1024, 576, aspect_ratio="9:16", mode="HIGHLIGHTS", subject_box=(100, 100, 900, 800)
+    )
+    assert plan_wide_subj.method == "FIT_BLUR_PAD"
+
+
+def test_dynamic_crop_expression_clamping_and_smoothing(tmp_path):
+    # 1. Smoothing + velocity clamp + bounds clamping
+    smoothed = reframe_pipeline.smooth_crop_positions(
+        keyframes=[(0.5, -40.0), (1.5, 420.0), (2.5, 520.0)],
+        max_offset=438,
+        max_velocity_px_per_sec=180.0,
+    )
+    assert smoothed[0][1] == 0.0
+    assert all(0.0 <= v <= 438.0 for _, v in smoothed)
+    assert smoothed[1][1] - smoothed[0][1] <= 180.01
+
+    expr = reframe_pipeline.build_dynamic_crop_expression(smoothed, max_offset=438)
+    assert expr.startswith("clip(") and expr.endswith(",0,438)")
+
+    # 2. Dynamic SUBJECT_CROP + real FFmpeg encode verification on FIXTURE_MP4 (640x360)
+    kfs = [
+        reframe_pipeline.KeyframeTarget(t_sec=0.5, subject_box=(150, 80, 850, 260)),
+        reframe_pipeline.KeyframeTarget(t_sec=1.5, subject_box=(150, 420, 850, 600)),
+        reframe_pipeline.KeyframeTarget(t_sec=2.5, subject_box=(150, 720, 850, 900)),
+    ]
+    dyn_plan = reframe_pipeline.choose_dynamic_reframe_plan(
+        src_w=640, src_h=360, aspect_ratio="9:16", mode="HIGHLIGHTS", keyframes=kfs
+    )
+    assert dyn_plan.method == "SUBJECT_CROP"
+    assert "x='clip(" in dyn_plan.filter_spec
+
+    dyn_out = tmp_path / "dyn_pan.mp4"
+    reframe_pipeline.render_reframed_clip_sync(
+        footage_path=FIXTURE_MP4,
+        start_sec=0.0,
+        end_sec=3.0,
+        out_clean_path=dyn_out,
+        plan=dyn_plan,
+        has_audio=True,
+    )
+    info = _ffprobe_info(dyn_out)
+    v_stream = next(s for s in info["streams"] if s["codec_type"] == "video")
+    assert v_stream["width"] == 720 and v_stream["height"] == 1280
+
+    # 3. Simultaneous speaker + logo too wide in SPONSOR mode falls back cleanly to FIT_BLUR_PAD
+    wide_sponsor = [
+        reframe_pipeline.KeyframeTarget(
+            t_sec=0.5,
+            brand_boxes=((250, 20, 400, 220),),
+            subject_box=(200, 680, 850, 920),
+        )
+    ]
+    sponsor_plan = reframe_pipeline.choose_dynamic_reframe_plan(
+        src_w=640, src_h=360, aspect_ratio="9:16", mode="SPONSOR", keyframes=wide_sponsor
+    )
+    assert sponsor_plan.method == "FIT_BLUR_PAD"
+
+
+def test_multi_brand_linear_box_interpolation(tmp_path):
+    # Two brands tracked simultaneously at 1Hz, Muller drops out after t=1.5s
+    kfs = [
+        (
+            0.5,
+            [
+                {"label": "Coca-Cola", "confidence": 0.90, "box2d": (200, 100, 300, 300), "isCompetitor": False},
+                {"label": "Muller", "confidence": 0.80, "box2d": (500, 600, 600, 800), "isCompetitor": True},
+            ],
+        ),
+        (
+            1.5,
+            [
+                {"label": "Coca-Cola", "confidence": 0.96, "box2d": (400, 300, 500, 500), "isCompetitor": False},
+                {"label": "Muller", "confidence": 0.86, "box2d": (540, 640, 640, 840), "isCompetitor": True},
+            ],
+        ),
+        (
+            2.5,
+            [
+                {"label": "Coca-Cola", "confidence": 0.98, "box2d": (600, 500, 700, 700), "isCompetitor": False},
+            ],
+        ),
+    ]
+    slices = render_pipeline.interpolate_tracked_boxes(kfs, duration_sec=3.0, fps=20.0)
+    assert slices
+
+    # Around t=1.0s both tracks are active and midpoint-interpolated
+    mid_slice = next(s for s in slices if s[0] <= 1.0 < s[1])
+    by_label = {tb.label: tb for tb in mid_slice[2]}
+    assert set(by_label.keys()) == {"Coca-Cola", "Muller"}
+    assert by_label["Coca-Cola"].track_id != by_label["Muller"].track_id
+    assert 290 <= by_label["Coca-Cola"].box2d[0] <= 320
+    assert 190 <= by_label["Coca-Cola"].box2d[1] <= 220
+
+    # At t=2.3s (beyond Muller's 1.5+0.40s tail), Muller is gone while Coca-Cola remains
+    late_slice = next(s for s in slices if s[0] <= 2.3 < s[1])
+    late_labels = [tb.label for tb in late_slice[2]]
+    assert "Coca-Cola" in late_labels
+    assert "Muller" not in late_labels
+
+    # Render real MP4 with smooth tracked box overlay
+    base_clip = tmp_path / "base_720x1280.mp4"
+    plan_center = reframe_pipeline.choose_reframe_plan(640, 360, aspect_ratio="9:16", mode="HIGHLIGHTS")
+    reframe_pipeline.render_reframed_clip_sync(FIXTURE_MP4, 0.0, 3.0, base_clip, plan_center, has_audio=True)
+    tracked_out = tmp_path / "tracked_out.mp4"
+    render_pipeline.render_tracked_boxes_overlay_sync(base_clip, tracked_out, kfs, fps=20.0)
+    info = _ffprobe_info(tracked_out)
+    v_stream = next(s for s in info["streams"] if s["codec_type"] == "video")
+    assert v_stream["codec_name"] == "h264"
+    assert v_stream["width"] == 720 and v_stream["height"] == 1280
+
+
+def test_clips_use_watch_default_true_and_max_clips_cap(monkeypatch):
+    import pytest
+    from pydantic import ValidationError
+    from main import ClipsRequest
+
+    monkeypatch.delenv("CLIPS_USE_WATCH", raising=False)
+    assert config.get_settings().clips_use_watch is True
+
+    monkeypatch.setenv("CLIPS_USE_WATCH", "false")
+    assert config.get_settings().clips_use_watch is False
+
+    base_footage = {
+        "id": "foot_cap",
+        "campaignId": "camp_volt",
+        "videoUrl": "/media/demo/festival-fixture.mp4",
+        "durationSec": 48.0,
+        "uploadedAt": "2026-12-12T17:30:00Z",
+    }
+    r_ok = ClipsRequest(footage=base_footage, footagePath="uploads/demo/festival-fixture.mp4", maxClips=6)
+    assert r_ok.maxClips == 6
+
+    with pytest.raises(ValidationError):
+        ClipsRequest(footage=base_footage, footagePath="uploads/demo/festival-fixture.mp4", maxClips=7)
+
+
+def test_clip_reason_non_empty_and_already_vertical_skips_framing_scan(monkeypatch):
+    from adapters import gemini_adapter
+
+    monkeypatch.delenv("FRAMING_SCAN_HZ", raising=False)
+    assert config.get_settings().framing_scan_hz == 0.5
+
+    assert reframe_pipeline.aspect_ratio_matches(720, 1280, "9:16") is True
+    assert reframe_pipeline.aspect_ratio_matches(1080, 1920, "9:16") is True
+    assert reframe_pipeline.aspect_ratio_matches(1024, 576, "9:16") is False
+
+    # 1. Mock mode populates non-empty <= 140 char reason for every clip
+    monkeypatch.setenv("MOCK_AI", "true")
+    for mode in ("HIGHLIGHTS", "SPONSOR"):
+        resp = TestClient(app).post("/clips", json=_clips_request(mode, f"foot_reason_{mode.lower()}"))
+        assert resp.status_code == 200, resp.text
+        clips = resp.json()
+        assert clips and all((c.get("reason") or "").strip() and len(c["reason"]) <= 140 for c in clips)
+
+    # 2. Already-9:16 footage (beachplease.mp4 720x1280) skips redundant Gemini framing scans
+    beach_mp4 = REPO_ROOT / "uploads" / "demo" / "beachplease.mp4"
+    if beach_mp4.exists():
+        framing_calls = 0
+        monkeypatch.setenv("MOCK_AI", "false")
+        monkeypatch.setenv("GEMINI_API_KEY", "test")
+        monkeypatch.setenv("DEEPGRAM_API_KEY", "")
+        monkeypatch.setenv("CLIPS_USE_WATCH", "true")
+        monkeypatch.delenv("CLIPS_BURN_TRACKED_BOXES", raising=False)
+
+        async def mock_find(video, duration_sec, sounds, max_moments):
+            return [
+                {
+                    "startSec": 4.0,
+                    "endSec": 14.0,
+                    "reasonTag": "CROWD_PEAK",
+                    "title": "Crowd singalong",
+                    "hookText": "150,000 fans singing",
+                    "reason": "Massive crowd sings the chorus together under stage lights.",
+                }
+            ]
+
+        async def count_framing(**_):
+            nonlocal framing_calls
+            framing_calls += 1
+            return {"brands": [], "subjectBox": None}
+
+        monkeypatch.setattr(gemini_adapter, "find_moments", mock_find)
+        monkeypatch.setattr(gemini_adapter, "detect_clip_framing_targets", count_framing)
+
+        resp = TestClient(app).post(
+            "/clips",
+            json={
+                "footage": {
+                    "id": "foot_skip_vert",
+                    "campaignId": "camp_bp",
+                    "videoUrl": "/media/demo/beachplease.mp4",
+                    "durationSec": 42.6,
+                    "uploadedAt": "2026-12-12T17:45:00Z",
+                },
+                "footagePath": "uploads/demo/beachplease.mp4",
+                "mode": "HIGHLIGHTS",
+                "aspectRatio": "9:16",
+                "maxClips": 4,
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        out = resp.json()
+        assert len(out) == 1
+        assert framing_calls == 0
+        assert (out[0].get("reason") or "").strip() == "Massive crowd sings the chorus together under stage lights."
