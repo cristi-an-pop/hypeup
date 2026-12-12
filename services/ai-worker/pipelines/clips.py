@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 # What we know about a moment before any AI has looked at it. Titles say only that. The contract needs a reasonTag, so it stays at the
 # default, and the web app hides the badge for these titles.
-_SIGNAL_TITLES: Dict[str, str] = {"sound": "Moment", "loudness": "Loud moment", "scene": "Scene change", "grid": "Moment"}
+_SIGNAL_TITLES: Dict[str, str] = {"sound": "Moment", "yamnet": "Moment", "loudness": "Loud moment", "scene": "Scene change", "grid": "Moment"}
 
 
 def _signal_title(source_signal: str, start_sec: float, heard: Optional[str] = None) -> str:
@@ -172,6 +172,7 @@ class CandidateWindow:
     heard: Optional[str] = None  # what the sound model recognised, e.g. "Cheering"
     has_logo: bool = False
     logo_box: Optional[Tuple[int, int, int, int]] = None
+    audio_summary: str = ""
     extra_tags: List[str] = field(default_factory=list)
 
 
@@ -325,13 +326,16 @@ def build_candidate_windows(
     scene_changes: List[Tuple[float, float]],
     clip_len: float = 10.0,
     max_clips: int = 3,
+    yamnet_events: Optional[Dict[str, Any]] = None,
     sound_moments: Optional[List[Tuple[float, float]]] = None,
 ) -> List[CandidateWindow]:
-    """Combine recognised sounds (cheering, applause...), loudness peaks, scene changes, and full-video coverage grid into 6-8 candidates.
+    """Combine YAMNet audio events, recognised sounds, loudness peaks, scene changes, and full-video grid into candidates.
 
     When 7.0 <= duration_sec <= 15.0 and max_clips == 1 (e.g. live phrase cuts),
     preserve the full [0.0, duration_sec] window uncut.
     """
+    from adapters import yamnet_adapter
+
     if duration_sec < 7.0:
         raise ValueError(f"Footage duration {duration_sec:.2f}s is shorter than minimum 7s clip length")
 
@@ -346,30 +350,37 @@ def build_candidate_windows(
                 signal_strength=1.0,
                 reason_tag="ARTIST_SPEECH",
                 title=_signal_title("grid", 0.0),
+                audio_summary=yamnet_adapter.summarize_window_audio(yamnet_events, 0.0, end),
             )
         ]
 
     target_len = max(7.0, min(15.0, clip_len))
-    raw_points: List[Tuple[float, str, float]] = []
+    raw_points: List[Tuple[float, str, float, ClipReasonTag]] = []
+
+    if yamnet_events and yamnet_events.get("available"):
+        peaks_by_cat = yamnet_events.get("peaks") or {}
+        for cat in ("CROWD_PEAK", "FIREWORKS", "ARTIST_SPEECH"):
+            for t_sec, score in peaks_by_cat.get(cat, [])[:3]:
+                raw_points.append((float(t_sec), "yamnet", 10.0 + float(score) * 10.0, cat))
 
     for t_sec, strength in sound_moments or []:
-        raw_points.append((t_sec, "sound", strength))
+        raw_points.append((float(t_sec), "sound", float(strength), "CROWD_PEAK"))
 
     for t_sec, lufs in loudness_peaks[:4]:
-        raw_points.append((t_sec, "loudness", max(0.1, lufs + 60.0)))
+        raw_points.append((t_sec, "loudness", max(0.1, lufs + 60.0), "CROWD_PEAK"))
 
     for t_sec, score in scene_changes[:4]:
-        raw_points.append((t_sec + 1.5, "scene", score))
+        raw_points.append((t_sec + 1.5, "scene", score, "CROWD_PEAK"))
 
     # Full-footage evenly spaced scan points (guarantees coverage across the entire timeline)
     grid_count = max(4, min(8, int(duration_sec // 6) or 4))
     step = duration_sec / grid_count
     for i in range(grid_count):
         mid = (i + 0.5) * step
-        raw_points.append((mid, "grid", 1.0))
+        raw_points.append((mid, "grid", 1.0, "CROWD_PEAK"))
 
     candidates: List[CandidateWindow] = []
-    for t_sec, source, strength in raw_points:
+    for t_sec, source, strength, default_tag in raw_points:
         s, e = _clamp_window(t_sec, target_len, duration_sec)
         mid = (s + e) / 2.0
         if any(abs(mid - (c.start_sec + c.end_sec) / 2.0) < 4.5 for c in candidates):
@@ -382,7 +393,9 @@ def build_candidate_windows(
                 end_sec=e,
                 source_signal=source,
                 signal_strength=strength,
+                reason_tag=default_tag,
                 title=_signal_title(source, s),
+                audio_summary=yamnet_adapter.summarize_window_audio(yamnet_events, s, e),
             )
         )
         if len(candidates) >= 8:
@@ -489,17 +502,29 @@ async def generate_clips(req) -> List[EventClip]:
     footage_path = config.resolve_media_path(req.footagePath)
     meta = await asyncio.to_thread(probe_footage_sync, footage_path)
 
-    loudness_peaks, scene_changes, heard = await asyncio.gather(
-        asyncio.to_thread(detect_loudness_peaks_sync, footage_path, meta.has_audio),
-        asyncio.to_thread(detect_scene_changes_sync, footage_path),
-        asyncio.to_thread(sound.listen, footage_path) if meta.has_audio else asyncio.sleep(0, []),
-    )
+    if settings.mock_ai:
+        loudness_peaks, scene_changes, heard = await asyncio.gather(
+            asyncio.to_thread(detect_loudness_peaks_sync, footage_path, meta.has_audio),
+            asyncio.to_thread(detect_scene_changes_sync, footage_path),
+            asyncio.to_thread(sound.listen, footage_path) if meta.has_audio else asyncio.sleep(0, []),
+        )
+        yamnet_events = None
+    else:
+        from adapters import yamnet_adapter
+
+        loudness_peaks, scene_changes, yamnet_events, heard = await asyncio.gather(
+            asyncio.to_thread(detect_loudness_peaks_sync, footage_path, meta.has_audio),
+            asyncio.to_thread(detect_scene_changes_sync, footage_path),
+            asyncio.to_thread(yamnet_adapter.detect_audio_events_sync, footage_path),
+            asyncio.to_thread(sound.listen, footage_path) if meta.has_audio else asyncio.sleep(0, []),
+        )
 
     candidates = build_candidate_windows(
         duration_sec=meta.duration_sec,
         loudness_peaks=loudness_peaks,
         scene_changes=scene_changes,
         max_clips=req.maxClips,
+        yamnet_events=yamnet_events,
         sound_moments=sound.special_moments(heard),
     )
     for cand in candidates:
@@ -588,6 +613,7 @@ async def generate_clips(req) -> List[EventClip]:
                     "startSec": c.start_sec,
                     "endSec": c.end_sec,
                     "transcript": " ".join(w.word for w in words if w.end > c.start_sec and w.start < c.end_sec),
+                    "audioSummary": c.audio_summary,
                     "signal": _SIGNAL_TITLES[c.source_signal],
                     "sound": c.heard,
                     "framePaths": [str(c.frame_path)] if c.frame_path else [],

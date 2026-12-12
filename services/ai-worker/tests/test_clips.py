@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -16,6 +17,7 @@ for _p in (str(REPO_ROOT), str(WORKER_DIR)):
         sys.path.insert(0, _p)
 
 import config
+from adapters import yamnet_adapter
 from contracts.schemas import EventClip
 from main import app
 from pipelines import clips as clips_pipeline
@@ -261,7 +263,7 @@ def test_titles_come_from_the_words_spoken_in_each_moment(monkeypatch):
         return gemini_adapter.FrameAuditResult([], False, "", "", 0.0, 0, 0)
 
     async def cannot_watch(*_):
-        raise RuntimeError("Gemini is busy")  # then highlights come from the signals, described by classify
+        raise RuntimeError("Gemini is busy")
 
     monkeypatch.setattr(gemini_adapter, "find_moments", cannot_watch)
     monkeypatch.setattr(deepgram_adapter, "transcribe_video", transcribe)
@@ -330,7 +332,7 @@ def test_gemini_picks_the_moments_and_says_why(monkeypatch):
     sent = _watching(monkeypatch, [{**moment, "startSec": 20.0, "endSec": 23.0}, {**moment, "startSec": 21.0, "endSec": 30.0},
                                    {**moment, "startSec": 30.0, "endSec": 47.9}])
     clips = TestClient(app).post("/clips", json=_clips_request("HIGHLIGHTS", "foot_watched")).json()
-    assert [(c["startSec"], c["endSec"]) for c in clips] == [(18.0, 25.0), (30.0, 45.0)]  # grown, overlapping one dropped, cut to 15 s
+    assert [(c["startSec"], c["endSec"]) for c in clips] == [(18.0, 25.0), (30.0, 45.0)]
     assert clips[0]["reason"] == "Two friends meet again." and clips[0]["title"] == "The hug" and clips[0]["hookText"] is None
     assert 1000 < len(sent[0]) < FIXTURE_MP4.stat().st_size * 2
 
@@ -363,3 +365,61 @@ def test_cuts_land_between_sentences():
     start, end = clips_pipeline.snap_to_sentences(2.0, 10.0, words, 10.3)
     assert (round(start, 2), round(end, 2)) == (1.25, 9.85)
     assert clips_pipeline.snap_to_sentences(5.0, 15.0, [], 20.0) == (5.0, 15.0)
+
+
+def test_yamnet_category_mapping_and_summary():
+    assert yamnet_adapter.map_label_to_category("Cheering") == "CROWD_PEAK"
+    assert yamnet_adapter.map_label_to_category("Fireworks") == "FIREWORKS"
+    assert yamnet_adapter.map_label_to_category("Speech") == "ARTIST_SPEECH"
+    assert yamnet_adapter.map_label_to_category("Singing") == "MUSIC_DROP"
+    assert yamnet_adapter.map_label_to_category("Silence") is None
+
+    cats_music_only = yamnet_adapter.score_frame_categories({"Music": 0.90, "Speech": 0.15})
+    assert "ARTIST_SPEECH" not in cats_music_only
+    assert cats_music_only["MUSIC_DROP"] == 0.90
+
+    cats_speech_dom = yamnet_adapter.score_frame_categories({"Music": 0.40, "Speech": 0.85, "Cheering": 0.72})
+    assert cats_speech_dom["ARTIST_SPEECH"] == 0.85
+    assert cats_speech_dom["CROWD_PEAK"] == 0.72
+
+    fake_events = {
+        "available": True,
+        "peaks": {"CROWD_PEAK": [(12.0, 0.84)], "FIREWORKS": [], "ARTIST_SPEECH": [], "MUSIC_DROP": []},
+        "timeline": [
+            {"time_sec": 10.0, "labels": {"Cheering": 0.84, "Crowd": 0.76, "Music": 0.62}},
+            {"time_sec": 14.0, "labels": {"Cheering": 0.50}},
+        ],
+    }
+    summary = yamnet_adapter.summarize_window_audio(fake_events, 9.0, 19.0)
+    assert summary == "Cheering (0.84), Crowd (0.76), Music (0.62)"
+
+
+def test_yamnet_graceful_fallback_when_unavailable(monkeypatch, tmp_path):
+    monkeypatch.setenv("MOCK_AI", "false")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+
+    with patch.object(yamnet_adapter, "MODEL_PATH", tmp_path / "missing_yamnet.tflite"):
+        ev = yamnet_adapter.detect_audio_events_sync(FIXTURE_MP4)
+        assert ev["available"] is False
+        assert ev["timeline"] == []
+
+        client = TestClient(app)
+        resp = client.post(
+            "/clips",
+            json={
+                "footage": {
+                    "id": "foot_yamnet_fallback",
+                    "campaignId": "camp_volt",
+                    "videoUrl": "/media/demo/festival-fixture.mp4",
+                    "durationSec": 48.0,
+                    "uploadedAt": "2026-12-12T15:56:00Z",
+                },
+                "footagePath": "uploads/demo/festival-fixture.mp4",
+                "mode": "HIGHLIGHTS",
+                "aspectRatio": "9:16",
+                "maxClips": 3,
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        clips = [EventClip.model_validate(item) for item in resp.json()]
+        assert len(clips) == 3

@@ -99,6 +99,7 @@ npm --prefix apps/web run dev
 - [2026-12-12 16:34] [@dorianpop1512@gmail.com] No AI hooks any more: `find_moments` and `classify_clip_candidates` return no `hookText`. Text is only burned in by `/render-clip`.
 - [2026-12-12 16:34] [@dorianpop1512@gmail.com] `find_moments` describes the best moments first, then marks each `SHARE` or `ORDINARY`. Only `SHARE` becomes a clip.
 - [2026-12-12 16:34] [@dorianpop1512@gmail.com] Sponsor no longer uses Deepgram or `classify_clip_candidates`; its clips are named after the logo.
+- [2026-12-12 16:36] [@dorianpop1512@gmail.com] **Cristian:** merge `8a5f196` left `clips.py` with a syntax error (docstring, then 3 and 4 value `raw_points`). Repaired. `sound.py` and your `yamnet_adapter.py` now both run the same model; we should keep one.
 
 ### For David
 
