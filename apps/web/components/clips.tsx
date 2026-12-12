@@ -1,17 +1,36 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Broadcast, DownloadSimple, FilmStrip, Trash, UploadSimple } from "@phosphor-icons/react";
-import type { Campaign, ClipMode, EventClip } from "@contracts/types";
+import {
+  ArrowsClockwise, Broadcast, DownloadSimple, Eye, FilmStrip, Globe, LockSimple, Pause, Play,
+  Plus, Sparkle, Trash, UploadSimple, Warning,
+} from "@phosphor-icons/react";
+import type {
+  AspectRatio, Campaign, ClipMode, ClipVisibility, EventClip, Footage, ReframeMethod,
+} from "@contracts/types";
 import { api, isMock, serverUrl } from "@/lib/api";
+import { errorText } from "@/lib/errors";
 import { clock, day, REASON } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
 import { isActive, tiktokLive, useCamera, type Wanted } from "@/lib/live";
 import { clipVideo, dismiss, useJobs, type Job } from "@/lib/processing";
+import { aggregateDetectedBrands, clamp } from "@/lib/xray";
+import { ClipTimeline } from "./clip-timeline";
 import { LivePanel } from "./live";
 import { Badge, Dialog, VideoPicker, Waiting } from "./ui";
+import { XRayVideoPlayer } from "./xray-player";
+
+const ASPECT_OPTIONS: AspectRatio[] = ["9:16", "1:1", "16:9"];
+const REFRAME_OPTIONS: { value: "AUTO" | ReframeMethod; label: string }[] = [
+  { value: "AUTO", label: "Auto (AI framing)" },
+  { value: "LOGO_AWARE_CROP", label: "Logo-aware crop" },
+  { value: "SUBJECT_CROP", label: "Subject crop" },
+  { value: "CENTER_CROP", label: "Center crop" },
+  { value: "FIT_BLUR_PAD", label: "Fit with blur pad" },
+];
+const SPEED_OPTIONS = [0.5, 1, 1.5] as const;
 
 /** Newest footage first, with clips in their original order within each batch. */
 function newestFirst(clips: EventClip[]) {
@@ -22,6 +41,28 @@ function newestFirst(clips: EventClip[]) {
     else batches.set(clip.footageId, [clip]);
   }
   return [...batches.values()].reverse().flat();
+}
+
+/** What the clip was cut for. Phrase, Highlights and Sponsor each cut on their own, so two clips can share a moment. */
+function cutFor(clip: EventClip) {
+  if (clip.phrase) return `Said “${clip.phrase}”`;
+  return clip.mode === "SPONSOR" ? "Sponsor" : "Highlight";
+}
+
+/** Titles the ai-worker gives when no AI has looked at the clip. */
+const UNTAGGED = / at \d+:\d\d$/;
+
+function clipHasCompetitor(clip: EventClip) {
+  return Boolean(clip.trackedBoxes?.some(sample => sample.detections.some(d => d.isCompetitor)));
+}
+
+function clipStatusBadge(clip: EventClip): { tone: "good" | "bad" | "wait" | "busy" | "muted"; label: string } | null {
+  switch (clip.status) {
+    case "ANALYZING": return { tone: "busy", label: "Analyzing" };
+    case "RENDERING": return { tone: "busy", label: "Rendering" };
+    case "FAILED": return { tone: "bad", label: "Failed" };
+    default: return null;
+  }
 }
 
 export function ClipStudio({ selected }: { selected?: string }) {
@@ -45,33 +86,293 @@ export function ClipStudio({ selected }: { selected?: string }) {
 }
 
 export function ClipsTab({ event, standalone }: { event: Campaign; standalone?: boolean }) {
-  const { data: clips, error, reload, update } = useLoad(() => api.clips(event.id), event.id, 3000);
-  const [footage, setFootage] = useState<File>();
+  const [pollMs, setPollMs] = useState(0);
+  const { data: clips, error, reload, update } = useLoad(() => api.clips(event.id), `${event.id}:clips`, pollMs);
+  const { data: footageList = [], reload: reloadFootage } = useLoad(() => api.footage(event.id), `${event.id}:footage`, 0);
+
+  const [uploadFile, setUploadFile] = useState<File>();
   const [mode, setMode] = useState<ClipMode>("HIGHLIGHTS");
-  const [source, setSource] = useState<"live" | "upload" | null>(null);
+  const [uploadAspect, setUploadAspect] = useState<AspectRatio>("9:16");
+  const [maxClips, setMaxClips] = useState(3);
+  const [sourceDrawer, setSourceDrawer] = useState<"live" | "upload" | null>(null);
   const [connectingTikTok, setConnectingTikTok] = useState(false);
-  const { data: tiktok, reload: reloadLive } = useLoad(() => isMock ? Promise.resolve(null) : tiktokLive.status(event.id), event.id, isMock ? 0 : 2000);
+
+  const { data: tiktok, reload: reloadLive } = useLoad(
+    () => isMock ? Promise.resolve(null) : tiktokLive.status(event.id),
+    `${event.id}:live`,
+    isMock ? 0 : 2500,
+  );
+
   const showSavedClips = useCallback((saved: EventClip[]) => {
     const batch = saved[0];
     if (!batch) return;
     update(current => [
-      ...(current ?? []).filter(clip => clip.footageId !== batch.footageId || clip.mode !== batch.mode),
+      ...(current ?? []).filter(clip => clip.footageId !== batch.footageId || clip.mode !== batch.mode || clip.origin === "MANUAL"),
       ...saved,
     ]);
   }, [update]);
+
   const camera = useCamera(event.id, showSavedClips);
   const liveActive = connectingTikTok || isActive(tiktok) || isActive(camera.status);
   const own = useJobs().filter(job => job.event === event.id);
-  const jobs: Job[] = tiktok?.processing ? [...own, { id: 0, event: event.id, name: `TikTok Live, ${tiktok.processing}`, step: "Finding clips in it…" }] : own;
+  const jobs: Job[] = tiktok?.processing
+    ? [...own, { id: 0, event: event.id, name: `TikTok Live, ${tiktok.processing}`, step: "Finding clips in it…" }]
+    : own;
   const working = jobs.filter(job => !job.result).length;
-  const ready = newestFirst(clips ?? []);
-  const clipsFromLive = (tiktok?.clips ?? 0) + (tiktok?.samples ?? 0) + (camera.status?.clips ?? 0) + (camera.status?.samples ?? 0);
-  // A live can publish clips while another part or mode is still processing.
-  useEffect(() => { reload(); }, [working, liveActive, clipsFromLive, reload]);
+  const ready = useMemo(() => newestFirst(clips ?? []), [clips]);
+  const hasPendingClips = ready.some(c => c.status === "ANALYZING" || c.status === "RENDERING");
 
-  async function removeClip(id: string) {
-    await api.deleteClip(id);
-    await reload();
+  // Smart polling: poll every 1.5s ONLY while any clip is analyzing/rendering or live/upload jobs are active.
+  useEffect(() => {
+    const next = (hasPendingClips || working > 0 || liveActive) ? 1500 : 0;
+    setPollMs(prev => prev === next ? prev : next);
+  }, [hasPendingClips, working, liveActive]);
+
+  const clipsFromLive = (tiktok?.clips ?? 0) + (tiktok?.samples ?? 0) + (camera.status?.clips ?? 0) + (camera.status?.samples ?? 0);
+  useEffect(() => {
+    reload();
+    reloadFootage();
+  }, [working, liveActive, clipsFromLive, reload, reloadFootage]);
+
+  // Selection & workbench state
+  const [activeFootageId, setActiveFootageId] = useState<string>("");
+  const [selectedClipId, setSelectedClipId] = useState<string>("");
+  const [viewMode, setViewMode] = useState<"source" | "clip">("clip");
+  const [xrayEnabled, setXrayEnabled] = useState(true);
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [playing, setPlaying] = useState(false);
+  const [playerTime, setPlayerTime] = useState(0);
+  const [playerDuration, setPlayerDuration] = useState(0);
+  const [pendingSeekSec, setPendingSeekSec] = useState<number | null>(null);
+  const [deletingClip, setDeletingClip] = useState<EventClip | null>(null);
+  const [studioNotice, setStudioNotice] = useState("");
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const selectedFootage: Footage | undefined = useMemo(() => {
+    if (!footageList.length) return undefined;
+    return footageList.find(f => f.id === activeFootageId) ?? footageList[0];
+  }, [footageList, activeFootageId]);
+
+  const binClips = useMemo(() => {
+    if (!selectedFootage) return ready;
+    const filtered = ready.filter(c => c.footageId === selectedFootage.id);
+    return filtered.length ? filtered : ready;
+  }, [ready, selectedFootage]);
+
+  const selectedClip: EventClip | undefined = useMemo(() => {
+    return ready.find(c => c.id === selectedClipId) ?? binClips[0] ?? ready[0];
+  }, [ready, binClips, selectedClipId]);
+
+  // Keep activeFootageId synced when clips arrive.
+  useEffect(() => {
+    if (!activeFootageId && selectedFootage) setActiveFootageId(selectedFootage.id);
+  }, [activeFootageId, selectedFootage]);
+
+  useEffect(() => {
+    if (selectedClip && selectedClip.id !== selectedClipId) {
+      setSelectedClipId(selectedClip.id);
+      if ((selectedClip.trackedBoxes?.length ?? 0) > 0) setXrayEnabled(true);
+    }
+  }, [selectedClip, selectedClipId]);
+
+  // Fall back to clip view if no source footage URL is available for the selected clip.
+  const clipFootage = useMemo(() => {
+    if (!selectedClip) return selectedFootage;
+    return footageList.find(f => f.id === selectedClip.footageId) ?? selectedFootage;
+  }, [footageList, selectedClip, selectedFootage]);
+
+  useEffect(() => {
+    if (viewMode === "source" && !clipFootage) setViewMode("clip");
+  }, [viewMode, clipFootage]);
+
+  // Inspector local drafts synced when selected clip ID / server values change
+  const [titleDraft, setTitleDraft] = useState("");
+  const [hookDraft, setHookDraft] = useState("");
+  const [startDraft, setStartDraft] = useState("0");
+  const [endDraft, setEndDraft] = useState("10");
+  const [reframeDraft, setReframeDraft] = useState<"AUTO" | ReframeMethod>("AUTO");
+
+  useEffect(() => {
+    if (!selectedClip) return;
+    setTitleDraft(selectedClip.title);
+    setHookDraft(selectedClip.hookText ?? "");
+    setStartDraft(selectedClip.startSec.toFixed(1));
+    setEndDraft(selectedClip.endSec.toFixed(1));
+    setReframeDraft("AUTO");
+  }, [selectedClip?.id, selectedClip?.title, selectedClip?.hookText, selectedClip?.startSec, selectedClip?.endSec]);
+
+  // Apply deferred seek after switching viewMode or clip source.
+  useEffect(() => {
+    if (pendingSeekSec === null) return;
+    const video = videoRef.current;
+    if (!video) return;
+    const apply = () => {
+      try { video.currentTime = Math.max(0, pendingSeekSec); } catch { /* wait for metadata */ }
+      setPendingSeekSec(null);
+    };
+    if (video.readyState >= 1) apply();
+    else {
+      video.addEventListener("loadedmetadata", apply, { once: true });
+      return () => video.removeEventListener("loadedmetadata", apply);
+    }
+  }, [pendingSeekSec, viewMode, selectedClip?.id, selectedClip?.clipUrl]);
+
+  const seekToSourceSec = useCallback((sourceSec: number) => {
+    if (viewMode === "source") {
+      const target = clamp(sourceSec, 0, clipFootage?.durationSec ?? 9999);
+      if (videoRef.current && videoRef.current.readyState >= 1) {
+        videoRef.current.currentTime = target;
+      } else {
+        setPendingSeekSec(target);
+      }
+      setPlayerTime(target);
+      return;
+    }
+    const rel = selectedClip ? clamp(sourceSec - selectedClip.startSec, 0, Math.max(0, selectedClip.endSec - selectedClip.startSec)) : 0;
+    if (videoRef.current && videoRef.current.readyState >= 1) {
+      videoRef.current.currentTime = rel;
+    } else {
+      setPendingSeekSec(rel);
+    }
+    setPlayerTime(rel);
+  }, [viewMode, clipFootage?.durationSec, selectedClip]);
+
+  const seekToClipRelSec = useCallback((relSec: number) => {
+    if (viewMode === "source" && selectedClip) {
+      seekToSourceSec(selectedClip.startSec + relSec);
+      return;
+    }
+    if (videoRef.current && videoRef.current.readyState >= 1) {
+      videoRef.current.currentTime = Math.max(0, relSec);
+    } else {
+      setPendingSeekSec(Math.max(0, relSec));
+    }
+    setPlayerTime(Math.max(0, relSec));
+  }, [viewMode, selectedClip, seekToSourceSec]);
+
+  // Global Space / X keyboard shortcuts (skip inputs, textareas, selects, dialogs).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest("input, textarea, select, [contenteditable='true'], dialog")) return;
+      if (event.code === "Space" && videoRef.current) {
+        event.preventDefault();
+        if (videoRef.current.paused) void videoRef.current.play().catch(() => undefined);
+        else videoRef.current.pause();
+      } else if ((event.key === "x" || event.key === "X") && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        setXrayEnabled(prev => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const inspectorAction = useAction();
+
+  function selectClip(clip: EventClip) {
+    setSelectedClipId(clip.id);
+    if ((clip.trackedBoxes?.length ?? 0) > 0) setXrayEnabled(true);
+    setStudioNotice("");
+    if (viewMode === "source") seekToSourceSec(clip.startSec);
+    else setPendingSeekSec(0);
+  }
+
+  async function addManualClipAt(anchorSec?: number) {
+    if (!clipFootage) {
+      setStudioNotice("Upload a recording first so you can slice a manual clip.");
+      return;
+    }
+    const maxDur = clipFootage.durationSec;
+    if (maxDur < 3) {
+      setStudioNotice("Recording must be at least 3 seconds long to cut a clip.");
+      return;
+    }
+    const base = anchorSec ?? (viewMode === "source" ? playerTime : (selectedClip?.startSec ?? 0));
+    const span = Math.min(10, maxDur);
+    const startSec = Math.round(clamp(base, 0, Math.max(0, maxDur - span)) * 100) / 100;
+    const endSec = Math.round(Math.min(maxDur, startSec + span) * 100) / 100;
+    await inspectorAction.run(async () => {
+      const created = await api.createManualClip(clipFootage.id, {
+        startSec,
+        endSec,
+        aspectRatio: uploadAspect,
+        mode,
+        autoAnalyze: true,
+      });
+      update(prev => [...(prev ?? []), created]);
+      setSelectedClipId(created.id);
+      setXrayEnabled(true);
+      setStudioNotice("");
+    });
+  }
+
+  async function commitTrim(clipId: string, startSec: number, endSec: number, reframeOverride?: ReframeMethod) {
+    await inspectorAction.run(async () => {
+      const updated = await api.editClip(clipId, {
+        startSec,
+        endSec,
+        ...(reframeOverride && { reframe: reframeOverride }),
+        reanalyze: true,
+      });
+      update(prev => (prev ?? []).map(c => c.id === updated.id ? updated : c));
+    });
+  }
+
+  async function applyTitle() {
+    if (!selectedClip) return;
+    const next = titleDraft.trim();
+    if (!next || next === selectedClip.title) return;
+    await inspectorAction.run(async () => {
+      const updated = await api.editClip(selectedClip.id, { title: next });
+      update(prev => (prev ?? []).map(c => c.id === updated.id ? updated : c));
+    });
+  }
+
+  async function applyHook(text: string) {
+    if (!selectedClip) return;
+    await inspectorAction.run(async () => {
+      const updated = await api.editClip(selectedClip.id, { hookText: text });
+      update(prev => (prev ?? []).map(c => c.id === updated.id ? updated : c));
+      setHookDraft(updated.hookText ?? "");
+    });
+  }
+
+  async function changeAspect(nextAspect: AspectRatio) {
+    if (!selectedClip || nextAspect === selectedClip.aspectRatio) return;
+    await inspectorAction.run(async () => {
+      const updated = await api.editClip(selectedClip.id, { aspectRatio: nextAspect });
+      update(prev => (prev ?? []).map(c => c.id === updated.id ? updated : c));
+    });
+  }
+
+  async function toggleVisibility() {
+    if (!selectedClip) return;
+    const next: ClipVisibility = selectedClip.visibility === "PRIVATE_BRAND" ? "SHARED_WITH_CREATORS" : "PRIVATE_BRAND";
+    await inspectorAction.run(async () => {
+      const updated = await api.setClipVisibility(selectedClip.id, next);
+      update(prev => (prev ?? []).map(c => c.id === updated.id ? updated : c));
+    });
+  }
+
+  async function reanalyzeSelected() {
+    if (!selectedClip) return;
+    await inspectorAction.run(async () => {
+      const updated = await api.analyzeClip(selectedClip.id, {
+        ...(reframeDraft !== "AUTO" && { reframeOverride: reframeDraft }),
+      });
+      update(prev => (prev ?? []).map(c => c.id === updated.id ? updated : c));
+    });
+  }
+
+  async function rerunAiClips() {
+    if (!clipFootage) return;
+    await inspectorAction.run(async () => {
+      const generated = await api.makeClips(clipFootage.id, mode, { aspectRatio: uploadAspect, maxClips });
+      showSavedClips(generated);
+      await reload();
+    });
   }
 
   async function connectTikTok(link: string, wanted: Wanted) {
@@ -84,138 +385,683 @@ export function ClipsTab({ event, standalone }: { event: Campaign; standalone?: 
     }
   }
 
-  function submit(change: FormEvent<HTMLFormElement>) {
+  function submitUpload(change: FormEvent<HTMLFormElement>) {
     change.preventDefault();
-    if (!footage) return;
-    void clipVideo(event.id, footage, mode, showSavedClips);
+    if (!uploadFile) return;
+    void clipVideo(event.id, uploadFile, mode, saved => {
+      showSavedClips(saved);
+      void reloadFootage();
+    }, { aspectRatio: uploadAspect, maxClips });
     change.currentTarget.reset();
-    setFootage(undefined);
-    setSource(null);
-  }
-  return <div className="studio stack">
-    <header className="studio-tools">
-      <h2><FilmStrip size={25} weight="duotone" aria-hidden /> {standalone ? event.title : "Clip Studio"}</h2>
-      <div className="row">
-        {event.status === "OPEN" && <button className="button" aria-expanded={source === "live"}
-          onClick={() => setSource(source === "live" ? null : "live")}><Broadcast size={19} aria-hidden /> Connect a live</button>}
-        <button className="button primary" aria-expanded={source === "upload"}
-          onClick={() => setSource(source === "upload" ? null : "upload")}><UploadSimple size={19} aria-hidden /> Upload recording</button>
-      </div>
-    </header>
-    {(event.status === "OPEN" || liveActive) && <LivePanel expanded={source === "live"} event={event} camera={camera}
-      tiktok={tiktok} onConnect={connectTikTok} reload={reloadLive} processing={working > 0} />}
-    <form className="panel stack" hidden={source !== "upload"} onSubmit={submit}>
-      <h2>Make clips from event footage</h2>
-      <VideoPicker label="Event recording" hint="MP4" file={footage} onPick={setFootage} />
-      <div className="choice" role="radiogroup" aria-label="What to look for">
-        <label><input type="radio" name="mode" checked={mode === "HIGHLIGHTS"} onChange={() => setMode("HIGHLIGHTS")} />Highlights<small>The moments people will share</small></label>
-        <label><input type="radio" name="mode" checked={mode === "SPONSOR"} onChange={() => setMode("SPONSOR")} />Sponsor<small>Moments where your logo is on screen</small></label>
-      </div>
-      <div className="row">
-        <button className="button primary" disabled={!footage}>Make clips</button>
-        {isMock && <span className="muted">Demo: clips always come from the sample festival video.</span>}
-      </div>
-    </form>
-    {!clips && !jobs.length && <Waiting error={error} retry={reload} />}
-    {!!(jobs.length || ready.length) && <section className="clips" aria-label="Event clips">
-      {jobs.map(job => <JobCard key={job.id} job={job} />)}
-      {ready.map(clip => <ClipCard key={clip.id} clip={clip} editable onChange={reload} onDelete={removeClip} />)}
-    </section>}
-    {clips && !ready.length && !liveActive && !jobs.length && !source && <div className="studio-start">
-        <h3>Cut your first highlight</h3>
-        <p>Upload an MP4 or try the sample festival video to create vertical clips.</p>
-        <button className="button" onClick={() => setSource("upload")}>Choose footage</button>
-      </div>}
-  </div>;
-}
-
-/** Holds the place of clips that are still being made. */
-function JobCard({ job: { id, name, step, result } }: { job: Job }) {
-  return <article className="panel clip">
-    <div className="clip-stage working">{result ? <p role={result.failed ? "alert" : "status"}>{result.text}</p>
-      : <p role="status"><span className="spinner" aria-hidden />{step}</p>}</div>
-    <div className="stack tight">
-      <div className="row"><Badge tone={!result ? "busy" : result.failed ? "bad" : "muted"}>{!result ? "Processing" : result.failed ? "Didn’t work" : "No clips"}</Badge></div>
-      <h3 className="file-name">{name}</h3>
-    </div>
-    {result && <button className="button" onClick={() => dismiss(id)}>OK</button>}
-  </article>;
-}
-
-/** What the clip was cut for. Phrase, Highlights and Sponsor each cut on their own, so two clips can share a moment. */
-function cutFor(clip: EventClip) {
-  if (clip.phrase) return `Said “${clip.phrase}”`;
-  return clip.mode === "SPONSOR" ? "Sponsor" : "Highlight";
-}
-
-/** Titles the ai-worker gives when no AI has looked at the clip. Its reason is then only a placeholder. */
-const UNTAGGED = / at \d+:\d\d$/;
-
-export function ClipCard({ clip, editable = false, onChange, onDelete }: {
-  clip: EventClip; editable?: boolean; onChange?: () => void; onDelete?: (id: string) => Promise<void>;
-}) {
-  const [hook, setHook] = useState<string>();
-  const [showHook, setShowHook] = useState(true);
-  const [writing, setWriting] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const { busy, message, run, clear } = useAction();
-  const text = hook ?? clip.hookText ?? "";
-  const changed = text.trim() !== (clip.hookText ?? "");
-
-  function save(event: FormEvent) {
-    event.preventDefault();
-    run(async () => {
-      await api.editClip(clip.id, { hookText: text.trim() });
-      await onChange?.();
-      setHook(undefined);
-      setWriting(false);
-    });
+    setUploadFile(undefined);
+    setSourceDrawer(null);
   }
 
-  return <article className="panel clip">
-    <div className="clip-stage">
-      <video src={serverUrl(clip.clipUrl)} controls playsInline preload="metadata" aria-label={clip.title}
-        onLoadedMetadata={() => setShowHook(true)} onTimeUpdate={event => setShowHook(event.currentTarget.currentTime < 3)} />
-      {/* The ai-worker burns the hook into the file. Offline it is drawn on top instead. */}
-      {isMock && showHook && clip.hookText && <span className="hook">{clip.hookText}</span>}
-    </div>
-    <div className="clip-info stack">
-      <div className="row">{!UNTAGGED.test(clip.title) && <Badge tone={clip.reasonTag === "SPONSOR_VISIBLE" ? "good" : "muted"}>{REASON[clip.reasonTag]}</Badge>}<span className="muted">{clock(clip.startSec)}–{clock(clip.endSec)} · {cutFor(clip)}</span></div>
-      <h3>{clip.title}</h3>
-      {clip.reason && <p className="muted">{clip.reason}</p>}
-      {editable && (!writing && !clip.hookText
-        ? <button className="button" onClick={() => setWriting(true)}>Add text to the video</button>
-        : <form className="stack tight" onSubmit={save}>
-          <label>Text in the first seconds
-            <input value={text} disabled={busy} maxLength={60} onChange={event => setHook(event.target.value)} placeholder="Leave empty for no text" />
+  const parsedStart = Number.parseFloat(startDraft);
+  const parsedEnd = Number.parseFloat(endDraft);
+  const maxFootageDur = clipFootage?.durationSec ?? Math.max(60, selectedClip?.endSec ?? 60);
+  const trimValid = Number.isFinite(parsedStart) && Number.isFinite(parsedEnd)
+    && parsedStart >= 0 && parsedEnd <= maxFootageDur + 0.05
+    && parsedEnd - parsedStart >= 2.95 && parsedEnd - parsedStart <= 60.05;
+
+  const detectedBrands = useMemo(
+    () => aggregateDetectedBrands(selectedClip?.trackedBoxes),
+    [selectedClip?.trackedBoxes],
+  );
+  const hasCompetitor = detectedBrands.some(b => b.isCompetitor);
+
+  const sourceTime = useMemo(() => {
+    if (viewMode === "source") return playerTime;
+    return (selectedClip?.startSec ?? 0) + playerTime;
+  }, [viewMode, playerTime, selectedClip?.startSec]);
+
+  const clipRelTime = useMemo(() => {
+    if (viewMode === "clip") return playerTime;
+    return Math.max(0, playerTime - (selectedClip?.startSec ?? 0));
+  }, [viewMode, playerTime, selectedClip?.startSec]);
+
+  const playerUrl = viewMode === "source" && clipFootage
+    ? clipFootage.videoUrl
+    : (selectedClip?.clipUrl ?? clipFootage?.videoUrl ?? "");
+
+  return (
+    <div className="studio stack">
+      <header className="studio-tools">
+        <h2><FilmStrip size={25} weight="duotone" aria-hidden /> {standalone ? event.title : "Clip Studio"}</h2>
+        <div className="row">
+          {event.status === "OPEN" && (
+            <button
+              className="button"
+              aria-expanded={sourceDrawer === "live"}
+              onClick={() => setSourceDrawer(sourceDrawer === "live" ? null : "live")}
+            >
+              <Broadcast size={19} aria-hidden /> Connect a live
+            </button>
+          )}
+          <button
+            className="button primary"
+            aria-expanded={sourceDrawer === "upload"}
+            onClick={() => setSourceDrawer(sourceDrawer === "upload" ? null : "upload")}
+          >
+            <UploadSimple size={19} aria-hidden /> Upload recording
+          </button>
+        </div>
+      </header>
+
+      {(event.status === "OPEN" || liveActive) && (
+        <LivePanel
+          expanded={sourceDrawer === "live"}
+          event={event}
+          camera={camera}
+          tiktok={tiktok}
+          onConnect={connectTikTok}
+          reload={reloadLive}
+          processing={working > 0}
+        />
+      )}
+
+      <form className="panel stack" hidden={sourceDrawer !== "upload"} onSubmit={submitUpload}>
+        <h2>Make clips from event footage</h2>
+        <VideoPicker label="Event recording" hint="MP4" file={uploadFile} onPick={setUploadFile} />
+        <div className="choice" role="radiogroup" aria-label="What to look for">
+          <label>
+            <input type="radio" name="mode" checked={mode === "HIGHLIGHTS"} onChange={() => setMode("HIGHLIGHTS")} />
+            Highlights<small>The moments people will share</small>
           </label>
-          {changed && <button className="button" disabled={busy}>{busy ? "Rendering…" : "Save"}</button>}
-          {message && <p className="error" role="alert">{message}</p>}
-        </form>)}
-      <div className="row clip-actions">
-        <a className="button primary" href={serverUrl(clip.clipUrl)} download><DownloadSimple size={18} aria-hidden />Download</a>
-        {onDelete && <button type="button" className="button delete-clip" disabled={busy} onClick={() => {
-          clear();
-          setDeleting(true);
-        }}><Trash size={17} aria-hidden /> Delete clip</button>}
-      </div>
+          <label>
+            <input type="radio" name="mode" checked={mode === "SPONSOR"} onChange={() => setMode("SPONSOR")} />
+            Sponsor<small>Moments where your logo is on screen</small>
+          </label>
+        </div>
+        <div className="fields">
+          <label>
+            Aspect ratio
+            <select value={uploadAspect} onChange={e => setUploadAspect(e.target.value as AspectRatio)}>
+              {ASPECT_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+            </select>
+          </label>
+          <label>
+            Max clips
+            <select value={maxClips} onChange={e => setMaxClips(Number(e.target.value))}>
+              {[1, 2, 3, 4, 5, 6].map(n => <option key={n} value={n}>{n} {n === 1 ? "clip" : "clips"}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="row">
+          <button className="button primary" disabled={!uploadFile}>Make clips</button>
+          {isMock && <span className="muted">Demo: clips use the sample festival video & AI X-Ray tracks.</span>}
+        </div>
+      </form>
+
+      {!clips && !jobs.length && <Waiting error={error} retry={reload} />}
+
+      {!!(jobs.length || ready.length || clipFootage) && (
+        <div className="stack">
+          <div className="studio-workbench">
+            {/* LEFT: CLIPS BIN */}
+            <aside className="panel studio-bin stack tight" aria-label="Clips bin">
+              <div className="between">
+                <h3>Clips ({binClips.length})</h3>
+                <button
+                  type="button"
+                  className="button small"
+                  disabled={!clipFootage || inspectorAction.busy}
+                  onClick={() => void addManualClipAt()}
+                >
+                  <Plus size={15} aria-hidden /> Add Clip
+                </button>
+              </div>
+
+              {footageList.length > 1 && (
+                <label className="stack tight">
+                  <span className="muted">Recording</span>
+                  <select
+                    value={selectedFootage?.id ?? ""}
+                    onChange={e => setActiveFootageId(e.target.value)}
+                  >
+                    {footageList.map((f, i) => (
+                      <option key={f.id} value={f.id}>
+                        Recording #{footageList.length - i} · {clock(f.durationSec)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {clipFootage && (
+                <div className="row bin-actions">
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={inspectorAction.busy}
+                    onClick={() => void rerunAiClips()}
+                  >
+                    <Sparkle size={14} aria-hidden /> Re-run AI clips ({mode === "SPONSOR" ? "Sponsor" : "Highlights"})
+                  </button>
+                </div>
+              )}
+
+              {jobs.map(job => (
+                <div key={job.id} className="bin-job">
+                  <div className="between">
+                    <Badge tone={!job.result ? "busy" : job.result.failed ? "bad" : "muted"}>
+                      {!job.result ? "Processing" : job.result.failed ? "Failed" : "Done"}
+                    </Badge>
+                    {job.result && <button type="button" className="text-button" onClick={() => dismiss(job.id)}>Dismiss</button>}
+                  </div>
+                  <strong className="clamp">{job.name}</strong>
+                  <span className="muted">{job.result ? job.result.text : job.step}</span>
+                </div>
+              ))}
+
+              <ul className="bin-list">
+                {binClips.map(clip => {
+                  const statusBadge = clipStatusBadge(clip);
+                  const comp = clipHasCompetitor(clip);
+                  const isManual = clip.origin === "MANUAL";
+                  const isPrivate = clip.visibility === "PRIVATE_BRAND";
+                  const active = selectedClip?.id === clip.id;
+                  return (
+                    <li key={clip.id} className={active ? "bin-item active" : "bin-item"}>
+                      <button type="button" className="bin-select" onClick={() => selectClip(clip)}>
+                        <div className="between">
+                          <strong className="clamp">{clip.title}</strong>
+                          <div className="row tight">
+                            {comp && <span className="competitor-dot" title="Competitor logo detected" aria-label="Competitor detected" />}
+                            <span className="muted">{(clip.endSec - clip.startSec).toFixed(1)}s</span>
+                          </div>
+                        </div>
+                        <div className="row tight bin-meta">
+                          {!UNTAGGED.test(clip.title) && (
+                            <Badge tone={clip.reasonTag === "SPONSOR_VISIBLE" ? "good" : "muted"}>
+                              {REASON[clip.reasonTag]}
+                            </Badge>
+                          )}
+                          <Badge tone={isManual ? "wait" : "muted"}>{isManual ? "Manual" : "AI"}</Badge>
+                          <Badge tone={isPrivate ? "muted" : "good"}>{isPrivate ? "Private" : "Shared"}</Badge>
+                          {statusBadge && <Badge tone={statusBadge.tone}>{statusBadge.label}</Badge>}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        className="bin-delete"
+                        aria-label={`Delete ${clip.title}`}
+                        title="Delete clip"
+                        onClick={() => { inspectorAction.clear(); setDeletingClip(clip); }}
+                      >
+                        <Trash size={15} aria-hidden />
+                      </button>
+                    </li>
+                  );
+                })}
+                {!binClips.length && !jobs.length && (
+                  <li className="muted bin-empty">
+                    No clips yet for this recording. Click <strong>+ Add Clip</strong> or run AI clipping.
+                  </li>
+                )}
+              </ul>
+            </aside>
+
+            {/* CENTER: PREVIEW MONITOR */}
+            <section className="panel studio-monitor stack tight" aria-label="Preview monitor">
+              <div className="between monitor-toolbar">
+                <div className="tabs" role="group" aria-label="Preview mode">
+                  <button
+                    type="button"
+                    aria-pressed={viewMode === "source"}
+                    disabled={!clipFootage}
+                    title={clipFootage ? "Inspect full source video & crop box" : "Upload recording to view source"}
+                    onClick={() => {
+                      setViewMode("source");
+                      if (selectedClip) setPendingSeekSec(selectedClip.startSec);
+                    }}
+                  >
+                    Source
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={viewMode === "clip"}
+                    disabled={!selectedClip}
+                    onClick={() => {
+                      setViewMode("clip");
+                      setPendingSeekSec(0);
+                    }}
+                  >
+                    Clip
+                  </button>
+                </div>
+
+                <div className="row">
+                  <button
+                    type="button"
+                    className={`button small ${xrayEnabled ? "xray-on" : ""}`.trim()}
+                    aria-pressed={xrayEnabled}
+                    onClick={() => setXrayEnabled(prev => !prev)}
+                    title="Toggle AI X-Ray overlay (Shortcut: X)"
+                  >
+                    <Eye size={16} aria-hidden /> AI X-Ray
+                  </button>
+
+                  {selectedClip && (
+                    <div className="tabs" role="group" aria-label="Clip aspect ratio">
+                      {ASPECT_OPTIONS.map(opt => (
+                        <button
+                          key={opt}
+                          type="button"
+                          aria-pressed={selectedClip.aspectRatio === opt}
+                          disabled={inspectorAction.busy}
+                          onClick={() => void changeAspect(opt)}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {selectedClip && (
+                    <a className="button small primary" href={serverUrl(selectedClip.clipUrl)} download>
+                      <DownloadSimple size={16} aria-hidden /> .mp4
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              <div className="monitor-viewport">
+                {playerUrl ? (
+                  <XRayVideoPlayer
+                    key={`${viewMode}:${playerUrl}`}
+                    url={playerUrl}
+                    label={selectedClip?.title ?? "Clip studio monitor"}
+                    viewMode={viewMode}
+                    xrayEnabled={xrayEnabled}
+                    trackedBoxes={selectedClip?.trackedBoxes}
+                    reframeGeometry={selectedClip?.reframeGeometry}
+                    clipStartSec={selectedClip?.startSec ?? 0}
+                    clipEndSec={selectedClip?.endSec}
+                    hookPreviewText={hookDraft}
+                    alwaysShowHookPreview={Boolean(selectedClip && hookDraft.trim() !== (selectedClip.hookText ?? ""))}
+                    playbackRate={playbackRate}
+                    videoRef={videoRef}
+                    onTimeUpdate={setPlayerTime}
+                    onDuration={setPlayerDuration}
+                    onPlayStateChange={setPlaying}
+                  />
+                ) : (
+                  <div className="empty"><p>Select or add a clip to preview.</p></div>
+                )}
+              </div>
+
+              <div className="between monitor-transport">
+                <div className="row">
+                  <button
+                    type="button"
+                    className="button small"
+                    disabled={!playerUrl}
+                    onClick={() => {
+                      const v = videoRef.current;
+                      if (!v) return;
+                      if (v.paused) void v.play().catch(() => undefined);
+                      else v.pause();
+                    }}
+                  >
+                    {playing ? <Pause size={15} weight="fill" aria-hidden /> : <Play size={15} weight="fill" aria-hidden />}
+                    {playing ? "Pause" : "Play"}
+                  </button>
+                  <span className="muted transport-clock">
+                    {clock(playerTime)} / {clock(playerDuration || (viewMode === "source" ? maxFootageDur : ((selectedClip?.endSec ?? 10) - (selectedClip?.startSec ?? 0))))}
+                  </span>
+                </div>
+                <div className="row">
+                  <div className="tabs" role="group" aria-label="Playback speed">
+                    {SPEED_OPTIONS.map(speed => (
+                      <button
+                        key={speed}
+                        type="button"
+                        aria-pressed={playbackRate === speed}
+                        onClick={() => setPlaybackRate(speed)}
+                      >
+                        {speed}x
+                      </button>
+                    ))}
+                  </div>
+                  <span className="muted shortcut-hint">Space: play · X: X-Ray</span>
+                </div>
+              </div>
+              {studioNotice && <p className="muted" role="status">{studioNotice}</p>}
+            </section>
+
+            {/* RIGHT: AI INSPECTOR */}
+            <aside className="panel studio-inspector stack" aria-label="AI inspector">
+              {selectedClip ? (
+                <>
+                  <div className="stack tight">
+                    <div className="between">
+                      <Badge tone={selectedClip.reasonTag === "SPONSOR_VISIBLE" ? "good" : "muted"}>
+                        {REASON[selectedClip.reasonTag]}
+                      </Badge>
+                      {clipStatusBadge(selectedClip) && (
+                        <Badge tone={clipStatusBadge(selectedClip)!.tone}>{clipStatusBadge(selectedClip)!.label}</Badge>
+                      )}
+                    </div>
+                    <label className="stack tight">
+                      <span className="sr-only">Clip title</span>
+                      <input
+                        value={titleDraft}
+                        maxLength={120}
+                        disabled={inspectorAction.busy}
+                        onChange={e => setTitleDraft(e.target.value)}
+                        onBlur={() => void applyTitle()}
+                        onKeyDown={e => {
+                          if (e.key === "Enter") { e.preventDefault(); void applyTitle(); }
+                        }}
+                      />
+                    </label>
+                    {selectedClip.reason && <p className="muted">{selectedClip.reason}</p>}
+                    <div className="row tight inspector-pills">
+                      <Badge tone="muted">{cutFor(selectedClip)}</Badge>
+                      <Badge tone="muted">{selectedClip.aspectRatio}</Badge>
+                      <Badge tone="muted">{selectedClip.reframe}</Badge>
+                    </div>
+                  </div>
+
+                  {/* Hook Text Editor */}
+                  <div className="stack tight inspector-section">
+                    <label>
+                      Hook overlay (first 3 s)
+                      <input
+                        value={hookDraft}
+                        maxLength={80}
+                        disabled={inspectorAction.busy}
+                        placeholder="e.g. Wait for the VOLT drop!"
+                        onChange={e => setHookDraft(e.target.value)}
+                      />
+                    </label>
+                    <div className="row">
+                      <button
+                        type="button"
+                        className="button small primary"
+                        disabled={inspectorAction.busy || hookDraft.trim() === (selectedClip.hookText ?? "")}
+                        onClick={() => void applyHook(hookDraft.trim())}
+                      >
+                        Apply Hook
+                      </button>
+                      {(hookDraft || selectedClip.hookText) && (
+                        <button
+                          type="button"
+                          className="button small"
+                          disabled={inspectorAction.busy}
+                          onClick={() => { setHookDraft(""); void applyHook(""); }}
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Trim & Reframe Controls */}
+                  <div className="stack tight inspector-section">
+                    <h3>Trim & Reframe</h3>
+                    <div className="trim-inputs">
+                      <label>
+                        Start (s)
+                        <input
+                          type="number"
+                          step="0.1"
+                          min={0}
+                          max={maxFootageDur}
+                          value={startDraft}
+                          onChange={e => setStartDraft(e.target.value)}
+                        />
+                      </label>
+                      <label>
+                        End (s)
+                        <input
+                          type="number"
+                          step="0.1"
+                          min={0}
+                          max={maxFootageDur}
+                          value={endDraft}
+                          onChange={e => setEndDraft(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    {!trimValid && <p className="error">Keep clip 3–60 s inside 0–{maxFootageDur.toFixed(1)} s.</p>}
+                    <label>
+                      Reframe strategy
+                      <select
+                        value={reframeDraft}
+                        onChange={e => setReframeDraft(e.target.value as "AUTO" | ReframeMethod)}
+                      >
+                        {REFRAME_OPTIONS.map(opt => (
+                          <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <div className="row">
+                      <button
+                        type="button"
+                        className="button small"
+                        disabled={!trimValid || inspectorAction.busy}
+                        onClick={() => void commitTrim(
+                          selectedClip.id,
+                          parsedStart,
+                          parsedEnd,
+                          reframeDraft === "AUTO" ? undefined : reframeDraft,
+                        )}
+                      >
+                        Apply Trim & Re-analyze
+                      </button>
+                      <button
+                        type="button"
+                        className="button small"
+                        disabled={inspectorAction.busy}
+                        onClick={() => void reanalyzeSelected()}
+                      >
+                        <ArrowsClockwise size={14} aria-hidden />
+                        {selectedClip.status === "FAILED" ? "Retry Analysis" : "Re-analyze Clip"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Detected Brands Jump-List */}
+                  <div className="stack tight inspector-section">
+                    <h3>Detected brands ({detectedBrands.length})</h3>
+                    {detectedBrands.length > 0 ? (
+                      <div className="brand-jumps">
+                        {detectedBrands.map(brand => (
+                          <button
+                            key={`${brand.isCompetitor ? "rival" : "ok"}-${brand.label}`}
+                            type="button"
+                            className={`brand-jump ${brand.isCompetitor ? "rival" : ""}`.trim()}
+                            onClick={() => {
+                              setXrayEnabled(true);
+                              seekToClipRelSec(brand.peakTSec);
+                            }}
+                          >
+                            <span>
+                              {brand.isCompetitor ? `Competitor: ${brand.label}` : brand.label}
+                            </span>
+                            <span className="muted">
+                              {brand.maxAreaPct.toFixed(1)}% · @{brand.peakTSec.toFixed(1)}s
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="muted">No tracked brand detections in this clip yet.</p>
+                    )}
+                  </div>
+
+                  {/* Clickable Transcript */}
+                  <div className="stack tight inspector-section">
+                    <h3>Transcript</h3>
+                    {selectedClip.transcriptWords?.length ? (
+                      <p className="transcript-words" lang="ro">
+                        {selectedClip.transcriptWords.map((word, idx) => {
+                          const activeWord = clipRelTime >= word.start - 0.05 && clipRelTime <= word.end + 0.1;
+                          return (
+                            <button
+                              key={`${word.start}-${idx}`}
+                              type="button"
+                              className={`transcript-word ${activeWord ? "active" : ""}`.trim()}
+                              onClick={() => seekToClipRelSec(word.start)}
+                            >
+                              {word.word}
+                            </button>
+                          );
+                        })}
+                      </p>
+                    ) : (
+                      <p className="muted">
+                        {selectedClip.transcriptSnippet || "No spoken words transcribed in this slice."}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Share with Creators */}
+                  <div className="stack tight inspector-section">
+                    <div className="between">
+                      <div>
+                        <h3>Share with creators</h3>
+                        <p className="muted">
+                          {selectedClip.visibility === "PRIVATE_BRAND"
+                            ? "Private to your brand right now."
+                            : "Visible in the creator brief as a ready clip."}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className={`button small ${selectedClip.visibility !== "PRIVATE_BRAND" ? "primary" : ""}`.trim()}
+                        disabled={inspectorAction.busy}
+                        onClick={() => void toggleVisibility()}
+                      >
+                        {selectedClip.visibility === "PRIVATE_BRAND"
+                          ? <><LockSimple size={14} aria-hidden /> Private · Share</>
+                          : <><Globe size={14} aria-hidden /> Shared · Make private</>}
+                      </button>
+                    </div>
+                    {hasCompetitor && (
+                      <div className="notice" role="alert">
+                        <span className="row tight">
+                          <Warning size={16} weight="fill" aria-hidden />
+                          <strong>Banned competitor spotted in frame</strong>
+                        </span>
+                        Trim or review before sharing with influencers.
+                      </div>
+                    )}
+                  </div>
+
+                  {inspectorAction.message && <p className="error" role="alert">{inspectorAction.message}</p>}
+                </>
+              ) : (
+                <div className="empty"><p>Select a clip to inspect AI detections, transcript, and trim settings.</p></div>
+              )}
+            </aside>
+          </div>
+
+          {/* BOTTOM: SCRUBBABLE SOURCE TIMELINE */}
+          {clipFootage && (
+            <ClipTimeline
+              durationSec={clipFootage.durationSec}
+              currentTimeSec={sourceTime}
+              clips={binClips}
+              selectedClipId={selectedClip?.id}
+              disabled={inspectorAction.busy}
+              onSeek={seekToSourceSec}
+              onSelectClip={selectClip}
+              onCommitTrim={(id, s, e) => void commitTrim(id, s, e)}
+              onCreateAt={sec => void addManualClipAt(sec)}
+            />
+          )}
+        </div>
+      )}
+
+      {clips && !ready.length && !liveActive && !jobs.length && !clipFootage && !sourceDrawer && (
+        <div className="studio-start">
+          <h3>Cut your first highlight</h3>
+          <p>Upload an MP4 or try the sample festival video to open Clip Studio.</p>
+          <button className="button" onClick={() => setSourceDrawer("upload")}>Choose footage</button>
+        </div>
+      )}
+
+      {deletingClip && (
+        <Dialog title="Delete clip?" onClose={() => { inspectorAction.clear(); setDeletingClip(null); }}>
+          <p>Remove “{deletingClip.title}” from this event’s clips?</p>
+          {inspectorAction.message && <p className="error" role="alert">{inspectorAction.message}</p>}
+          <div className="row">
+            <button
+              type="button"
+              className="button"
+              disabled={inspectorAction.busy}
+              onClick={() => { inspectorAction.clear(); setDeletingClip(null); }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="button delete-clip"
+              disabled={inspectorAction.busy}
+              onClick={() => void inspectorAction.run(async () => {
+                await api.deleteClip(deletingClip.id);
+                update(prev => (prev ?? []).filter(c => c.id !== deletingClip.id));
+                setDeletingClip(null);
+              })}
+            >
+              {inspectorAction.busy ? "Deleting…" : "Delete clip"}
+            </button>
+          </div>
+        </Dialog>
+      )}
     </div>
-    {deleting && onDelete && <Dialog title="Delete clip?" onClose={() => {
-      clear();
-      setDeleting(false);
-    }}>
-      <p>Remove “{clip.title}” from this event’s clips?</p>
-      {message && <p className="error" role="alert">{message}</p>}
-      <div className="row">
-        <button type="button" className="button" disabled={busy} onClick={() => {
-          clear();
-          setDeleting(false);
-        }}>Cancel</button>
-        <button type="button" className="button delete-clip" disabled={busy} onClick={() => run(async () => {
-          await onDelete(clip.id);
-          setDeleting(false);
-        })}>{busy ? "Deleting…" : "Delete clip"}</button>
+  );
+}
+
+/** Read-only clip card used in the Influencer media kit (strictly no edit/trim/delete/share controls). */
+export function ClipCard({ clip }: { clip: EventClip }) {
+  const hasBoxes = (clip.trackedBoxes?.length ?? 0) > 0;
+  const [xray, setXray] = useState(hasBoxes);
+
+  return (
+    <article className="panel clip">
+      <div className="clip-stage">
+        <XRayVideoPlayer
+          url={clip.clipUrl}
+          label={clip.title}
+          viewMode="clip"
+          xrayEnabled={xray}
+          trackedBoxes={clip.trackedBoxes}
+          reframeGeometry={clip.reframeGeometry}
+          hookPreviewText={isMock ? clip.hookText : undefined}
+          showNativeControls
+        />
       </div>
-    </Dialog>}
-  </article>;
+      <div className="clip-info stack">
+        <div className="row">
+          {!UNTAGGED.test(clip.title) && (
+            <Badge tone={clip.reasonTag === "SPONSOR_VISIBLE" ? "good" : "muted"}>
+              {REASON[clip.reasonTag]}
+            </Badge>
+          )}
+          <span className="muted">{clock(clip.startSec)}–{clock(clip.endSec)} · {cutFor(clip)}</span>
+        </div>
+        <h3>{clip.title}</h3>
+        {clip.reason && <p className="muted">{clip.reason}</p>}
+        <div className="row clip-actions">
+          <button
+            type="button"
+            className={`button small ${xray && hasBoxes ? "xray-on" : ""}`.trim()}
+            aria-pressed={xray && hasBoxes}
+            disabled={!hasBoxes}
+            title={hasBoxes ? "Toggle AI X-Ray bounding boxes" : "No tracked brand boxes for this clip"}
+            onClick={() => setXray(prev => !prev)}
+          >
+            <Eye size={16} aria-hidden /> AI X-Ray
+          </button>
+          <a className="button primary" href={serverUrl(clip.clipUrl)} download>
+            <DownloadSimple size={18} aria-hidden /> Download
+          </a>
+        </div>
+      </div>
+    </article>
+  );
 }

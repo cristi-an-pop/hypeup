@@ -1,9 +1,10 @@
 import {
-  RULE_KEYS, type AuditScorecard, type Campaign, type EventClip, type RuleCheckResult, type RuleKey, type RuleResult,
+  RULE_KEYS, type AspectRatio, type AuditScorecard, type Campaign, type ClipMode, type ClipVisibility,
+  type EventClip, type ReframeGeometry, type ReframeMethod, type RuleCheckResult, type RuleKey, type RuleResult,
   type BrandAnalytics, type EventResults, type InfluencerAnalytics, type LedgerEntry, type RejectionReason, type Submission, type TimelinePoint,
-  type SuggestedInfluencer, type Tag, type User,
+  type SuggestedInfluencer, type Tag, type TrackedBoxSample, type TranscriptWord, type User,
 } from "@contracts/types";
-import type { AnalyticsFilter, Api, NewCampaign, NewOffer, NewSubmission } from "./api";
+import type { AnalyzeClipInput, AnalyticsFilter, Api, EditClipInput, MakeClipsOptions, ManualClipInput, NewCampaign, NewOffer, NewSubmission } from "./api";
 import { ApiError } from "./errors";
 import { cents, percent, RULE_NAMES } from "./format";
 import { clearMedia, saveMedia, videoLength } from "./media";
@@ -308,37 +309,160 @@ export class MockApi implements Api {
     });
   }
 
+  footage(campaignId: string) {
+    return this.query((db, user) => {
+      if (find(db.campaigns, campaignId, "event").brandId !== user.id) {
+        throw new ApiError(403, "FORBIDDEN", "Only the event’s brand can do this.");
+      }
+      return db.footage.filter(row => row.campaignId === campaignId).reverse();
+    });
+  }
   async uploadFootage(campaignId: string, video: File) {
     const durationSec = await videoLength(video);
     const videoUrl = await saveMedia(video);
-    return this.change(db => {
+    return this.change((db, user) => {
+      if (find(db.campaigns, campaignId, "event").brandId !== user.id) {
+        throw new ApiError(403, "FORBIDDEN", "Only the event’s brand can do this.");
+      }
       const row = { id: newId("foot"), campaignId, videoUrl, durationSec, uploadedAt: this.stamp() };
       db.footage.push(row);
       return row;
     });
   }
-  makeClips(footageId: string, mode: EventClip["mode"]) {
-    return this.change(db => {
-      const { campaignId } = find(db.footage, footageId, "footage");
-      // Cut from the rehearsal video in advance. The logo is on screen once, so Sponsor mode has one clip.
+  makeClips(footageId: string, mode: ClipMode, options: MakeClipsOptions = {}) {
+    return this.change((db, user) => {
+      const footage = find(db.footage, footageId, "footage");
+      const campaign = find(db.campaigns, footage.campaignId, "event");
+      if (campaign.brandId !== user.id) throw new ApiError(403, "FORBIDDEN", "Only the event’s brand can do this.");
+      const aspectRatio: AspectRatio = options.aspectRatio ?? "9:16";
+      const maxClips = Math.max(1, Math.min(6, options.maxClips ?? 3));
+      // Preserve MANUAL clips even for the same footage + mode.
+      db.clips = db.clips.filter(row => !(row.footageId === footageId && row.mode === mode && row.origin !== "MANUAL"));
+      // Cut from the rehearsal video in advance.
       const cuts: [file: string, tag: EventClip["reasonTag"], title: string, startSec: number, reason: string][] = mode === "SPONSOR"
-        ? [["sponsor-1", "SPONSOR_VISIBLE", "VOLT on the stage screen", 18.5, "The VOLT logo is on screen."]]
+        ? [
+          ["sponsor-1", "SPONSOR_VISIBLE", "VOLT on the stage screen", 18.5, "The VOLT logo glides across the main stage screen."],
+          ["highlight-1", "CROWD_PEAK", "Stage banner & crowd cheer", 6, "Fans cheer under the lit VOLT stage banner."],
+        ]
         : [
-          ["highlight-1", "CROWD_PEAK", "The loudest moment", 18.5, "The sound is at its loudest here."],
-          ["highlight-2", "CHORUS_DROP", "The first drop", 6, "The music drops for the first time."],
-          ["highlight-3", "ARTIST_MOMENT", "The closing moment", 36, "The show reaches its closing moment."],
+          ["highlight-1", "CROWD_PEAK", "The loudest moment", 18.5, "150,000 fans erupt as the beat hits."],
+          ["highlight-2", "CHORUS_DROP", "The first drop", 6, "The music drops for the first time under bright pyro."],
+          ["highlight-3", "ARTIST_MOMENT", "The closing moment", 36, "The show reaches its emotional closing moment."],
         ];
-      const clips = cuts.map(([file, reasonTag, title, startSec, reason]): EventClip => ({
-        id: newId("clip"), campaignId, footageId, title, mode, reasonTag, startSec, endSec: startSec + 12, reason,
-        aspectRatio: "9:16", reframe: mode === "SPONSOR" ? "LOGO_AWARE_CROP" : "FIT_BLUR_PAD", clipUrl: `/demo/${file}.mp4`,
-      }));
+      const clips = cuts.slice(0, maxClips).map(([file, reasonTag, title, startSec, reason]): EventClip => {
+        const endSec = Math.min(footage.durationSec, startSec + 12);
+        const span = Math.max(3, endSec - startSec);
+        const reframe: ReframeMethod = mode === "SPONSOR" ? "LOGO_AWARE_CROP" : aspectRatio === "9:16" ? "FIT_BLUR_PAD" : "CENTER_CROP";
+        const analysis = mockClipAnalysis(campaign.rules.targetBrandName, span, aspectRatio, reframe, mode);
+        return {
+          id: newId("clip"), campaignId: campaign.id, footageId, title, mode, reasonTag,
+          startSec, endSec, reason, ...(options.phrase && { phrase: options.phrase }),
+          aspectRatio, reframe, clipUrl: `/demo/${file}.mp4`,
+          origin: "AI", status: "READY", visibility: "SHARED_WITH_CREATORS",
+          ...analysis,
+        };
+      });
       db.clips.push(...clips);
       return clips;
-    }, 2600);
+    }, 1200);
   }
-  clips(campaignId: string) { return this.query(db => db.clips.filter(row => row.campaignId === campaignId)); }
-  editClip(id: string, change: { hookText: string }) {
-    return this.change(db => Object.assign(find(db.clips, id, "clip"), { hookText: change.hookText || undefined }), 700);
+  createManualClip(footageId: string, body: ManualClipInput) {
+    return this.change((db, user) => {
+      const footage = find(db.footage, footageId, "footage");
+      const campaign = find(db.campaigns, footage.campaignId, "event");
+      if (campaign.brandId !== user.id) throw new ApiError(403, "FORBIDDEN", "Only the event’s brand can do this.");
+      const duration = body.endSec - body.startSec;
+      if (body.startSec < 0 || body.endSec <= body.startSec || body.endSec > footage.durationSec + 0.05 || duration < 2.95 || duration > 60.05) {
+        throw new ApiError(422, "VALIDATION_ERROR", "Manual clips must fit within the footage and stay 3–60 s long.");
+      }
+      const mode: ClipMode = body.mode ?? "HIGHLIGHTS";
+      const aspectRatio: AspectRatio = body.aspectRatio ?? "9:16";
+      const id = newId("clip");
+      const clip: EventClip = {
+        id, campaignId: campaign.id, footageId: footage.id,
+        title: (body.title ?? "").trim() || `Manual clip (${body.startSec.toFixed(1)}s–${body.endSec.toFixed(1)}s)`,
+        mode, reasonTag: mode === "SPONSOR" ? "SPONSOR_VISIBLE" : "HUMAN_CONNECTION",
+        reason: "Added manually in Clip Studio",
+        startSec: Math.round(body.startSec * 1000) / 1000,
+        endSec: Math.round(body.endSec * 1000) / 1000,
+        ...(body.hookText?.trim() && { hookText: body.hookText.trim() }),
+        aspectRatio, reframe: "CENTER_CROP", clipUrl: `/demo/${mode === "SPONSOR" ? "sponsor-1" : "highlight-1"}.mp4`,
+        origin: "MANUAL", status: body.autoAnalyze === false ? "RENDERING" : "ANALYZING", visibility: "PRIVATE_BRAND",
+      };
+      db.clips.push(clip);
+      db.clipJobs = db.clipJobs ?? {};
+      db.clipJobs[id] = { readyAt: this.now() + 900 };
+      return clip;
+    });
+  }
+  analyzeClip(clipId: string, body: AnalyzeClipInput = {}) {
+    return this.change((db, user) => {
+      const clip = find(db.clips, clipId, "clip");
+      if (find(db.campaigns, clip.campaignId, "event").brandId !== user.id) {
+        throw new ApiError(403, "FORBIDDEN", "This clip belongs to another brand's event");
+      }
+      clip.status = "ANALYZING";
+      db.clipJobs = db.clipJobs ?? {};
+      db.clipJobs[clip.id] = { readyAt: this.now() + 900, reframeOverride: body.reframeOverride };
+      return clip;
+    });
+  }
+  clips(campaignId: string) {
+    return this.query((db, user) => {
+      const campaign = find(db.campaigns, campaignId, "event");
+      const rows = db.clips.filter(row => row.campaignId === campaignId);
+      if (user.role === "BRAND") {
+        if (campaign.brandId !== user.id) throw new ApiError(403, "FORBIDDEN", "This event belongs to another brand.");
+        return rows;
+      }
+      return rows.filter(row => row.visibility !== "PRIVATE_BRAND" && (row.status ?? "READY") === "READY");
+    });
+  }
+  editClip(id: string, change: EditClipInput) {
+    return this.change((db, user) => {
+      const clip = find(db.clips, id, "clip");
+      const campaign = find(db.campaigns, clip.campaignId, "event");
+      if (campaign.brandId !== user.id) throw new ApiError(403, "FORBIDDEN", "This clip belongs to another brand's event");
+      const footage = db.footage.find(row => row.id === clip.footageId);
+      const nextStart = change.startSec ?? clip.startSec;
+      const nextEnd = change.endSec ?? clip.endSec;
+      const duration = nextEnd - nextStart;
+      if (nextStart < 0 || nextEnd <= nextStart || duration < 2.95 || duration > 60.05) {
+        throw new ApiError(422, "VALIDATION_ERROR", "Clips must stay 3–60 s long.");
+      }
+      if (footage && nextEnd > footage.durationSec + 0.05) {
+        throw new ApiError(400, "BAD_REQUEST", "The clip cannot end after the footage.");
+      }
+      const trimChanged = Math.abs(nextStart - clip.startSec) > 0.05 || Math.abs(nextEnd - clip.endSec) > 0.05;
+      if (change.title !== undefined && change.title.trim()) clip.title = change.title.trim();
+      if (change.reason !== undefined) clip.reason = change.reason.trim() || undefined;
+      if (change.hookText !== undefined) clip.hookText = change.hookText.trim() || undefined;
+      if (change.aspectRatio !== undefined) clip.aspectRatio = change.aspectRatio;
+      if (change.reframe !== undefined) clip.reframe = change.reframe;
+      clip.startSec = Math.round(nextStart * 1000) / 1000;
+      clip.endSec = Math.round(nextEnd * 1000) / 1000;
+      if (trimChanged && change.reanalyze !== false) {
+        clip.status = "ANALYZING";
+        db.clipJobs = db.clipJobs ?? {};
+        db.clipJobs[clip.id] = { readyAt: this.now() + 900, reframeOverride: change.reframe };
+      } else if (change.aspectRatio !== undefined || change.reframe !== undefined || trimChanged) {
+        const span = Math.max(3, clip.endSec - clip.startSec);
+        const reframe = change.reframe ?? clip.reframe;
+        clip.reframe = reframe;
+        clip.reframeGeometry = mockReframeGeometry(span, clip.aspectRatio, reframe);
+      }
+      return clip;
+    }, 350);
+  }
+  setClipVisibility(clipId: string, visibility: ClipVisibility) {
+    return this.change((db, user) => {
+      const clip = find(db.clips, clipId, "clip");
+      if (find(db.campaigns, clip.campaignId, "event").brandId !== user.id) {
+        throw new ApiError(403, "FORBIDDEN", "This clip belongs to another brand's event");
+      }
+      clip.visibility = visibility;
+      return clip;
+    });
   }
 
   deleteClip(id: string) {
@@ -348,6 +472,7 @@ export class MockApi implements Api {
         throw new ApiError(403, "FORBIDDEN", "This clip belongs to another brand's event");
       }
       db.clips = db.clips.filter(row => row.id !== id);
+      if (db.clipJobs) delete db.clipJobs[id];
     });
   }
 
@@ -386,6 +511,28 @@ export class MockApi implements Api {
       const age = this.now() - Date.parse(row.submittedAt);
       if (age >= AUDIT_MS) { this.audit(db, row); changed = true; }
       else if (age >= QUEUED_MS && row.status === "PENDING") { row.status = "AUDITING"; changed = true; }
+    }
+    if (db.clipJobs) {
+      for (const [clipId, job] of Object.entries(db.clipJobs)) {
+        if (this.now() < job.readyAt) continue;
+        const clip = db.clips.find(entry => entry.id === clipId);
+        if (clip) {
+          const campaign = db.campaigns.find(entry => entry.id === clip.campaignId);
+          const brandName = campaign?.rules.targetBrandName ?? "VOLT";
+          const span = Math.max(3, clip.endSec - clip.startSec);
+          const reframe = job.reframeOverride ?? (clip.reframe === "CENTER_CROP" && clip.aspectRatio === "9:16"
+            ? "LOGO_AWARE_CROP" : clip.reframe);
+          Object.assign(clip, {
+            status: "READY" as const,
+            reframe,
+            reasonTag: clip.mode === "SPONSOR" ? "SPONSOR_VISIBLE" : "HUMAN_CONNECTION",
+            reason: `Crowd reacts as ${brandName} signage holds frame across ${span.toFixed(1)}s`,
+            ...mockClipAnalysis(brandName, span, clip.aspectRatio, reframe, clip.mode),
+          });
+        }
+        delete db.clipJobs[clipId];
+        changed = true;
+      }
     }
     return changed;
   }
@@ -441,6 +588,59 @@ export class MockApi implements Api {
 
 const free = (campaign: Campaign) => cents(campaign.escrowRemainingEur - campaign.committedEur);
 const newId = (kind: string) => `${kind}_${crypto.randomUUID().slice(0, 8)}`;
+
+function mockReframeGeometry(spanSec: number, aspectRatio: AspectRatio, method: ReframeMethod): ReframeGeometry {
+  const srcWidth = 1280, srcHeight = 720;
+  const [dstWidth, dstHeight] = aspectRatio === "1:1" ? [720, 720] : aspectRatio === "16:9" ? [1280, 720] : [720, 1280];
+  const targetRatio = dstWidth / dstHeight;
+  const cw = method === "FIT_BLUR_PAD" ? srcWidth : Math.min(srcWidth, Math.round(srcHeight * targetRatio));
+  const ch = srcHeight;
+  const maxX = Math.max(0, srcWidth - cw);
+  const steps = Math.max(2, Math.min(6, Math.round(spanSec / 2) + 1));
+  const cropTrack = Array.from({ length: steps }, (_, i) => {
+    const progress = steps > 1 ? i / (steps - 1) : 0;
+    const x = method === "FIT_BLUR_PAD" ? 0 : Math.round(maxX * (0.25 + 0.5 * progress));
+    return { tSec: Math.round(spanSec * progress * 10) / 10, x, y: 0, w: cw, h: ch };
+  });
+  return { srcWidth, srcHeight, dstWidth, dstHeight, method, cropTrack };
+}
+
+function mockClipAnalysis(brandName: string, spanSec: number, aspectRatio: AspectRatio, reframe: ReframeMethod, mode: ClipMode) {
+  const steps = Math.max(3, Math.min(6, Math.round(spanSec / 2) + 1));
+  const trackedBoxes: TrackedBoxSample[] = Array.from({ length: steps }, (_, i) => {
+    const progress = steps > 1 ? i / (steps - 1) : 0;
+    const tSec = Math.round(spanSec * progress * 10) / 10;
+    const xmin = Math.round(280 + 300 * progress);
+    const xmax = xmin + 180;
+    return {
+      tSec,
+      detections: [{
+        trackId: 1,
+        label: brandName,
+        isCompetitor: false,
+        confidence: Math.round((0.91 + 0.06 * Math.sin(progress * Math.PI)) * 100) / 100,
+        box2d: [420, xmin, 600, xmax],
+        screenAreaPct: 3.2,
+      }],
+    };
+  });
+  const tokens = mode === "SPONSOR"
+    ? ["Look", "at", "that", brandName, "stage", "energy", "tonight!"]
+    : ["Sunwave", "crowd", "going", "wild", "with", brandName, "right", "now!"];
+  const step = Math.min(0.6, spanSec / (tokens.length + 1));
+  const transcriptWords: TranscriptWord[] = tokens.map((word, idx) => ({
+    word,
+    start: Math.round((0.5 + idx * step) * 100) / 100,
+    end: Math.round((0.5 + idx * step + step * 0.85) * 100) / 100,
+    confidence: 0.96,
+  }));
+  return {
+    trackedBoxes,
+    reframeGeometry: mockReframeGeometry(spanSec, aspectRatio, reframe),
+    transcriptSnippet: tokens.join(" "),
+    transcriptWords,
+  };
+}
 function find<T extends { id: string }>(rows: T[], id: string, what: string): T {
   const row = rows.find(entry => entry.id === id);
   if (!row) throw new ApiError(404, "NOT_FOUND", `This ${what} doesn’t exist.`);

@@ -1,6 +1,7 @@
 import type {
-  BlindOffer, BrandAnalytics, Campaign, CampaignRules, ClipMode, EventClip, Footage, AuditScorecard, Influencer,
-  InfluencerAnalytics, LedgerEntry, SocialPlatform, Submission, SuggestedInfluencer, Tag, User,
+  AspectRatio, BlindOffer, BrandAnalytics, Campaign, CampaignRules, ClipMode, ClipVisibility, EventClip, Footage,
+  AuditScorecard, Influencer, InfluencerAnalytics, LedgerEntry, ReframeMethod, SocialPlatform, Submission,
+  SuggestedInfluencer, Tag, User,
 } from "@contracts/types";
 import { ApiError } from "./errors";
 import { MockApi } from "./mock";
@@ -9,6 +10,17 @@ export type NewCampaign = Pick<Campaign, "title" | "description" | "websiteUrl" 
   | "maxVideosPerInfluencer" | "payoutPerVideoEur" | "endsAt"> & { rules: CampaignRules };
 export type NewSubmission = { campaignId: string; platform: SocialPlatform; caption: string; postUrl?: string; offerId?: string };
 export type NewOffer = { campaignId: string; influencerId: string; offeredPayoutEur: number; message: string };
+
+export type MakeClipsOptions = { aspectRatio?: AspectRatio; maxClips?: number; phrase?: string };
+export type ManualClipInput = {
+  startSec: number; endSec: number; title?: string; aspectRatio?: AspectRatio; mode?: ClipMode; hookText?: string;
+  autoAnalyze?: boolean;
+};
+export type AnalyzeClipInput = { snapToSentences?: boolean; reframeOverride?: ReframeMethod };
+export type EditClipInput = {
+  title?: string; reason?: string; hookText?: string; startSec?: number; endSec?: number; aspectRatio?: AspectRatio;
+  reframe?: ReframeMethod; reanalyze?: boolean;
+};
 
 /** Analytics filters: a period of 7, 30 or 90 days (absent = all time) and one event (absent = all events). */
 export type AnalyticsFilter = { days?: 7 | 30 | 90; campaignId?: string };
@@ -50,9 +62,13 @@ export interface Api {
   brandAnalytics(filter?: AnalyticsFilter): Promise<BrandAnalytics>;
   influencerAnalytics(filter?: AnalyticsFilter): Promise<InfluencerAnalytics>;
   uploadFootage(campaignId: string, video: File): Promise<Footage>;
-  makeClips(footageId: string, mode: ClipMode): Promise<EventClip[]>;
+  footage(campaignId: string): Promise<Footage[]>;
+  makeClips(footageId: string, mode: ClipMode, options?: MakeClipsOptions): Promise<EventClip[]>;
+  createManualClip(footageId: string, body: ManualClipInput): Promise<EventClip>;
+  analyzeClip(clipId: string, body?: AnalyzeClipInput): Promise<EventClip>;
   clips(campaignId: string): Promise<EventClip[]>;
-  editClip(id: string, change: { hookText: string }): Promise<EventClip>;
+  editClip(id: string, change: EditClipInput): Promise<EventClip>;
+  setClipVisibility(clipId: string, visibility: ClipVisibility): Promise<EventClip>;
   deleteClip(id: string): Promise<void>;
 }
 
@@ -94,9 +110,6 @@ async function call<T>(method: string, path: string, body?: object | FormData, o
   return reply as T;
 }
 
-/** Sponsor mode fills up with ordinary moments when the logo isn't on screen. The worker centres only those. */
-const showsLogo = (clip: EventClip) => clip.mode !== "SPONSOR" || clip.reframe !== "CENTER_CROP";
-
 const id = encodeURIComponent;
 function upload(field: string, file: File, data?: object) {
   const form = new FormData();
@@ -134,11 +147,15 @@ const httpApi: Api = {
   brandAnalytics: filter => call("GET", "/brands/me/analytics" + query(filter)),
   influencerAnalytics: filter => call("GET", "/influencers/me/analytics" + query(filter)),
   uploadFootage: (key, video) => call("POST", `/campaigns/${id(key)}/footage`, upload("video", video)),
-  makeClips: async (key, mode) => (await call<EventClip[]>("POST", `/footage/${id(key)}/clips`, { mode })).filter(showsLogo),
-  clips: async key => (await call<EventClip[]>("GET", `/campaigns/${id(key)}/clips`, undefined, {
+  footage: key => call("GET", `/campaigns/${id(key)}/footage`),
+  makeClips: (key, mode, options) => call<EventClip[]>("POST", `/footage/${id(key)}/clips`, { mode, ...options }),
+  createManualClip: (key, body) => call("POST", `/footage/${id(key)}/clips/manual`, body),
+  analyzeClip: (key, body) => call("POST", `/clips/${id(key)}/analyze`, body ?? {}),
+  clips: key => call<EventClip[]>("GET", `/campaigns/${id(key)}/clips`, undefined, {
     cache: "no-store", signal: AbortSignal.timeout(10_000),
-  })).filter(showsLogo),
+  }),
   editClip: (key, change) => call("PATCH", `/clips/${id(key)}`, change),
+  setClipVisibility: (key, visibility) => call("PATCH", `/clips/${id(key)}/visibility`, { visibility }),
   deleteClip: key => call("DELETE", `/clips/${id(key)}`),
 };
 

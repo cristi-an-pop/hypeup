@@ -181,3 +181,48 @@ test("analytics add up for the brand and the influencer, offline too", async () 
   assert.equal(week.timeline.length, 7);
   assert.deepEqual([week.timeline.at(-1)?.paid, week.timeline.at(-1)?.amountEur], [1, 100]);
 });
+
+test("Clip Studio manual clips, visibility filtering, smart edits, and AI preservation", async () => {
+  const { api, as, asBrand, pass } = demo();
+  const footage = await api.uploadFootage("cmp_sunwave_volt", file);
+  // 1. Create a manual clip -> starts ANALYZING & PRIVATE_BRAND
+  const manual = await api.createManualClip(footage.id, { startSec: 2, endSec: 12, title: "Manual drop" });
+  assert.equal(manual.origin, "MANUAL");
+  assert.equal(manual.visibility, "PRIVATE_BRAND");
+  assert.equal(manual.status, "ANALYZING");
+
+  // Influencer cannot see PRIVATE_BRAND or ANALYZING clips
+  as("andrei");
+  assert.equal((await api.clips("cmp_sunwave_volt")).length, 0);
+
+  // Brand settles analysis after 1s -> READY with trackedBoxes & transcriptWords
+  pass(1000);
+  asBrand();
+  const afterAnalyze = (await api.clips("cmp_sunwave_volt")).find(c => c.id === manual.id)!;
+  assert.equal(afterAnalyze.status, "READY");
+  assert.ok((afterAnalyze.trackedBoxes?.length ?? 0) > 0);
+  assert.ok((afterAnalyze.transcriptWords?.length ?? 0) > 0);
+
+  // Re-running AI clips preserves MANUAL clips in the same mode
+  const ai = await api.makeClips(footage.id, "HIGHLIGHTS", { aspectRatio: "9:16", maxClips: 2 });
+  assert.equal(ai.length, 2);
+  const allBrandClips = await api.clips("cmp_sunwave_volt");
+  assert.ok(allBrandClips.some(c => c.id === manual.id));
+  assert.equal(allBrandClips.length, 3);
+
+  // Hook edit & aspect change update clip
+  const hooked = await api.editClip(manual.id, { hookText: "Catch the vibe", aspectRatio: "1:1" });
+  assert.equal(hooked.hookText, "Catch the vibe");
+  assert.equal(hooked.aspectRatio, "1:1");
+
+  // Trim edit puts clip back in ANALYZING until settled
+  const trimmed = await api.editClip(manual.id, { startSec: 4, endSec: 16 });
+  assert.equal(trimmed.status, "ANALYZING");
+  pass(1000);
+
+  // Share with creators makes clip visible to influencers
+  await api.setClipVisibility(manual.id, "SHARED_WITH_CREATORS");
+  as("andrei");
+  const infClips = await api.clips("cmp_sunwave_volt");
+  assert.ok(infClips.some(c => c.id === manual.id));
+});
