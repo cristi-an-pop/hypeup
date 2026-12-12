@@ -2,14 +2,19 @@
 from __future__ import annotations
 
 import json
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from contracts.schemas import Campaign, Influencer, LedgerEntry, User
+from contracts.schemas import AuditScorecard, BlindOffer, Campaign, Influencer, LedgerEntry, Submission, User
 
-from . import db
+from . import clock, db
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(6)}"
 
 
 class Store:
@@ -80,6 +85,121 @@ class Store:
         with self.conn() as c:
             r = c.execute("SELECT * FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
         return self._campaign(r) if r else None
+
+    def insert_campaign(self, k: Campaign) -> None:
+        """New event and its LOCK row in one transaction."""
+        j = k.model_dump(mode="json")
+        with self.conn() as c, db.transaction(c):
+            c.execute("INSERT INTO campaigns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                      (k.id, k.brandId, k.orgName, k.logoUrl, k.title, k.description, k.websiteUrl, k.targetAudience,
+                       db.dumps(k.tags), k.status, db.cents(k.budgetEur), db.cents(k.escrowRemainingEur),
+                       db.cents(k.committedEur), k.maxVideos, k.maxVideosPerInfluencer,
+                       db.cents(k.payoutPerVideoEur), k.rules.model_dump_json(), j["createdAt"], j["endsAt"]))
+            self._ledger(c, k.id, "LOCK", db.cents(k.budgetEur), j["createdAt"])
+
+    def update_campaign_terms(self, campaign_id: str, max_videos: int, payout_cents: int, ends_at: str) -> None:
+        with self.conn() as c:
+            c.execute("UPDATE campaigns SET max_videos = ?, payout_per_video_cents = ?, ends_at = ? WHERE id = ?",
+                      (max_videos, payout_cents, ends_at, campaign_id))
+
+    def close_campaign(self, campaign_id: str) -> bool:
+        """Declines pending offers, releases commitments, refunds what is left, sets CLOSED. Idempotent."""
+        with self.conn() as c, db.transaction(c):
+            r = c.execute("SELECT status, escrow_remaining_cents FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
+            if r is None or r["status"] == "CLOSED":
+                return False
+            c.execute("UPDATE offers SET status = 'DECLINED' WHERE campaign_id = ? AND status = 'PENDING'", (campaign_id,))
+            c.execute("UPDATE campaigns SET committed_cents = 0, escrow_remaining_cents = 0, status = 'CLOSED' "
+                      "WHERE id = ?", (campaign_id,))
+            if r["escrow_remaining_cents"] > 0:
+                self._ledger(c, campaign_id, "REFUND", r["escrow_remaining_cents"], clock.iso(clock.now()))
+            return True
+
+    def close_expired(self) -> None:
+        """Events past endsAt close on the next request (no scheduler in the hackathon build)."""
+        with self.conn() as c:
+            due = [r["id"] for r in c.execute("SELECT id FROM campaigns WHERE status = 'OPEN' AND ends_at <= ?",
+                                              (clock.iso(clock.now()),))]
+        for campaign_id in due:
+            self.close_campaign(campaign_id)
+
+    # ---- ledger
+    @staticmethod
+    def _ledger(c: sqlite3.Connection, campaign_id: str, type_: str, amount_cents: int, at: str,
+                submission_id: str | None = None, influencer_id: str | None = None) -> None:
+        c.execute("INSERT INTO ledger_entries VALUES (?, ?, ?, ?, ?, ?, ?)",
+                  (new_id("led"), campaign_id, submission_id, influencer_id, type_, amount_cents, at))
+
+    @staticmethod
+    def _entry(r: sqlite3.Row) -> LedgerEntry:
+        return LedgerEntry(id=r["id"], campaignId=r["campaign_id"], submissionId=r["submission_id"],
+                           influencerId=r["influencer_id"], type=r["type"], amountEur=db.eur(r["amount_cents"]),
+                           createdAt=r["created_at"])
+
+    def campaign_ledger(self, campaign_id: str) -> list[LedgerEntry]:
+        with self.conn() as c:
+            return [self._entry(r) for r in c.execute(
+                "SELECT * FROM ledger_entries WHERE campaign_id = ? ORDER BY created_at, rowid", (campaign_id,))]
+
+    def influencer_releases(self, influencer_ids: list[str]) -> list[LedgerEntry]:
+        if not influencer_ids:
+            return []
+        marks = ",".join("?" * len(influencer_ids))
+        with self.conn() as c:
+            return [self._entry(r) for r in c.execute(
+                f"SELECT * FROM ledger_entries WHERE type = 'RELEASE' AND influencer_id IN ({marks}) "
+                "ORDER BY created_at DESC, rowid DESC", influencer_ids)]
+
+    # ---- offers (sending them comes with M2; submissions need to read them now)
+    @staticmethod
+    def _offer(r: sqlite3.Row) -> BlindOffer:
+        return BlindOffer(id=r["id"], campaignId=r["campaign_id"], influencerId=r["influencer_id"],
+                          influencerHandle=r["handle"], offeredPayoutEur=db.eur(r["offered_cents"]),
+                          message=r["message"], status=r["status"], createdAt=r["created_at"])
+
+    def get_offer(self, offer_id: str) -> BlindOffer | None:
+        with self.conn() as c:
+            r = c.execute("SELECT o.*, i.handle FROM offers o JOIN influencers i ON i.id = o.influencer_id "
+                          "WHERE o.id = ?", (offer_id,)).fetchone()
+        return self._offer(r) if r else None
+
+    def offer_in_use(self, offer_id: str) -> bool:
+        with self.conn() as c:
+            return c.execute("SELECT 1 FROM submissions WHERE offer_id = ? AND status != 'REJECTED'",
+                             (offer_id,)).fetchone() is not None
+
+    # ---- submissions and scorecards
+    @staticmethod
+    def _submission(r: sqlite3.Row) -> Submission:
+        return Submission(id=r["id"], campaignId=r["campaign_id"], influencerId=r["influencer_id"], offerId=r["offer_id"],
+                          platform=r["platform"], videoUrl=r["video_url"], postUrl=r["post_url"], caption=r["caption"],
+                          submittedAt=r["submitted_at"], status=r["status"], metricsDeadline=r["metrics_deadline"],
+                          payoutStatus=r["payout_status"])
+
+    def insert_submission(self, s: Submission) -> None:
+        with self.conn() as c:
+            c.execute("INSERT INTO submissions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                      (s.id, s.campaignId, s.influencerId, s.offerId, s.platform, s.videoUrl, s.postUrl, s.caption,
+                       s.model_dump(mode="json")["submittedAt"], s.status, None, None))
+
+    def get_submission(self, submission_id: str) -> Submission | None:
+        with self.conn() as c:
+            r = c.execute("SELECT * FROM submissions WHERE id = ?", (submission_id,)).fetchone()
+        return self._submission(r) if r else None
+
+    def campaign_submissions(self, campaign_id: str) -> list[Submission]:
+        with self.conn() as c:
+            return [self._submission(r) for r in c.execute(
+                "SELECT * FROM submissions WHERE campaign_id = ? ORDER BY submitted_at DESC", (campaign_id,))]
+
+    def set_submission_status(self, submission_id: str, status: str) -> None:
+        with self.conn() as c:
+            c.execute("UPDATE submissions SET status = ? WHERE id = ?", (status, submission_id))
+
+    def get_scorecard(self, submission_id: str) -> AuditScorecard | None:
+        with self.conn() as c:
+            r = c.execute("SELECT doc FROM scorecards WHERE submission_id = ?", (submission_id,)).fetchone()
+        return AuditScorecard.model_validate_json(r["doc"]) if r else None
 
     # ---- seeding
     def is_empty(self) -> bool:

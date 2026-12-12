@@ -36,6 +36,9 @@ class Settings:
     database_path: Path = field(default_factory=lambda: _sqlite_path(env("DATABASE_URL", "sqlite:///./hypeup.db")))
     uploads_dir: Path = field(default_factory=lambda: REPO_ROOT / "uploads")
     ai_worker_url: str = field(default_factory=lambda: env("AI_WORKER_URL", "http://localhost:8001"))
+    # worker: call the ai-worker, falling back to the offline check if it fails; mock: never call it.
+    audit_mode: str = field(default_factory=lambda: env("AUDIT_MODE", "worker"))
+    audit_timeout_sec: float = field(default_factory=lambda: float(env("AUDIT_TIMEOUT_SEC", "180")))
     platform_fee_pct: Decimal = field(default_factory=lambda: Decimal(env("PLATFORM_FEE_PCT", "10")))
     metrics_recheck_max_days: int = field(default_factory=lambda: int(env("METRICS_RECHECK_MAX_DAYS", "5")))
     metrics_recheck_interval_hours: int = field(default_factory=lambda: int(env("METRICS_RECHECK_INTERVAL_HOURS", "24")))

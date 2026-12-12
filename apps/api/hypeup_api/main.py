@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from contracts.schemas import TAGS, Campaign, Influencer, User
 
+from . import events, submissions
 from .auth import current_user, get_store, make_token
 from .config import Settings
 from .errors import ApiError, install, not_found
@@ -65,18 +66,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def tags(_: User = Depends(current_user)) -> list[str]:
         return list(TAGS)
 
-    # ---- events (read side; creation comes with milestone M1)
+    app.include_router(events.router)
+    app.include_router(submissions.router)
+
+    # ---- events: list and read (create, edit, close in events.py)
     @app.get("/campaigns", response_model=list[Campaign], response_model_exclude_none=True)
     def list_campaigns(mine: bool = False, user: User = Depends(current_user),
                        store: Store = Depends(get_store)) -> list[Campaign]:
         if mine:
+            store.close_expired()
             if user.role != "BRAND":
                 raise ApiError(400, "BAD_REQUEST", "mine=true is for brand accounts")
             return store.list_campaigns(brand_id=user.id)
+        store.close_expired()
         return store.list_campaigns(status="OPEN") if user.role == "INFLUENCER" else store.list_campaigns()
 
     @app.get("/campaigns/{campaign_id}", response_model=Campaign, response_model_exclude_none=True)
     def get_campaign(campaign_id: str, _: User = Depends(current_user), store: Store = Depends(get_store)) -> Campaign:
+        store.close_expired()
         return store.get_campaign(campaign_id) or _raise(not_found("Event"))
 
     # ---- influencers
