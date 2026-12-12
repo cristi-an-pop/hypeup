@@ -146,6 +146,8 @@ def make_clips(footage_id: str, body: ClipRequest, request: Request, user: User 
             clips.append(clip.model_copy(update={"id": clip_id,
                                                  "clipUrl": media.path_to_url(settings.uploads_dir, clip.clipUrl)}))
     except (worker.WorkerUnavailable, ValidationError, ValueError, TypeError, AttributeError):
+        if settings.worker_mode != "mock":
+            raise ApiError(503, "WORKER_UNAVAILABLE", "The ai-worker is not reachable or returned invalid clips")
         clips = _offline_clips(settings, footage, body)
         if not clips:
             raise ApiError(503, "WORKER_UNAVAILABLE",

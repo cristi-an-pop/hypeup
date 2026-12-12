@@ -374,3 +374,17 @@ def test_clip_studio_manual_analyze_visibility_routing_and_cleanup(tmp_path, mon
     assert client.delete(f"/clips/{manual_id}", headers=owner).status_code == 204
     for fname in [f"{manual_id}.mp4", f"{manual_id}_clean.mp4", f"{manual_id}_clean.meta.json", f"{manual_id}_v1.mp4"]:
         assert not (clips_dir / fname).exists()
+
+
+def test_worker_mode_does_not_fallback_to_offline_clips(tmp_path, monkeypatch):
+    client, app = make(tmp_path, worker_mode="worker")
+    put_demo_clips(app)
+    footage_id = upload_footage(client).json()["id"]
+
+    def dead_worker(*_args, **_kwargs):
+        raise httpx.ConnectError("worker unreachable")
+
+    monkeypatch.setattr(worker.httpx, "post", dead_worker)
+    resp = client.post(f"/footage/{footage_id}/clips", headers=auth(client, "usr_brand_volt"), json={"mode": "HIGHLIGHTS"})
+    assert resp.status_code == 503
+    assert resp.json()["error"]["code"] == "WORKER_UNAVAILABLE"

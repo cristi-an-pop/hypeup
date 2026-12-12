@@ -30,6 +30,7 @@ class LoginResponse(BaseModel):
 class MeResponse(BaseModel):
     user: User
     influencer: Optional[Influencer] = None
+    platformFeePct: float = 10.0
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -50,7 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/health")
     def health() -> dict:
-        return {"ok": True, "service": "api"}
+        return {"ok": True, "service": "api", "platformFeePct": float(settings.platform_fee_pct)}
 
     # ---- accounts
     @app.post("/auth/login", response_model=LoginResponse)
@@ -63,7 +64,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/me", response_model=MeResponse, response_model_exclude_none=True)
     def me(user: User = Depends(current_user), store: Store = Depends(get_store)) -> MeResponse:
         profiles = store.influencers_of_user(user.id) if user.role == "INFLUENCER" else []
-        return MeResponse(user=user, influencer=profiles[0] if profiles else None)
+        return MeResponse(user=user, influencer=profiles[0] if profiles else None,
+                          platformFeePct=float(settings.platform_fee_pct))
 
     @app.get("/tags")
     def tags(_: User = Depends(current_user)) -> list[str]:
