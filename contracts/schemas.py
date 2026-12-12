@@ -1,7 +1,7 @@
 from typing import List, Literal, Optional, Tuple
 from pydantic import BaseModel
 
-AccountRole = Literal["BRAND", "EVENT", "INFLUENCER"]
+AccountRole = Literal["BRAND", "INFLUENCER"]
 AuditStatus = Literal["PENDING", "AUDITING", "VERIFIED", "REJECTED"]
 PipelineMode = Literal["TRANSCRIPT_TARGETED", "MUSIC_ONLY_FALLBACK"]
 OfferStatus = Literal["PENDING", "ACCEPTED", "DECLINED"]

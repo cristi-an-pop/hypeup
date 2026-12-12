@@ -1,4 +1,4 @@
-export type AccountRole = 'BRAND' | 'EVENT' | 'INFLUENCER';
+export type AccountRole = 'BRAND' | 'INFLUENCER';
 export type AuditStatus = 'PENDING' | 'AUDITING' | 'VERIFIED' | 'REJECTED';
 export type PipelineMode = 'TRANSCRIPT_TARGETED' | 'MUSIC_ONLY_FALLBACK';
 export type OfferStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED';
@@ -21,10 +21,10 @@ export interface CampaignRules {
   targetAudioTrack?: string;
 }
 
+// An event created by a brand (Pillar III). Only BRAND accounts create events.
 export interface Campaign {
   id: string;
   orgName: string;
-  role: 'BRAND' | 'EVENT';
   logoUrl: string;
   title: string;
   description: string;
