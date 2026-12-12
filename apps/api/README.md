@@ -51,6 +51,7 @@ The database is `hypeup.db` at the repo root (`DATABASE_URL`); it is created and
 | `POST /suggestions/tags` | Worker `/suggest-tags`; offline: keyword match on the predefined tags (English and Romanian words) |
 | `GET /campaigns/{id}/suggested-influencers` | Shared tags (60%), a city named in the event text (15%), engagement (25%), with reasons |
 | `POST /campaigns/{id}/footage` (multipart `video`) | Duration from ffprobe, or from the MP4 header if FFmpeg is missing |
+| `GET /campaigns/{id}/footage` | Owner brand: the event's recordings, newest first |
 | `POST /footage/{id}/clips` | `{mode, aspectRatio?, maxClips?}` → worker `/clips` (Sponsor mode also sends `brandName` and `sponsorLogoPath`). Offline: the rehearsal clips in `uploads/demo/`, titled "(offline)"; `503 WORKER_UNAVAILABLE` if none fit |
 | `GET /campaigns/{id}/clips`, `PATCH /clips/{id}` | Hook or trim edit (7–15 s); re-rendered by the worker's `/render-clip`, or saved without re-rendering when it is offline |
 

@@ -191,3 +191,20 @@ def test_clips_from_worker_and_hook_edit(tmp_path, monkeypatch):
     too_long = client.patch(f"/clips/{clip_id}", headers=auth(client, "usr_brand_volt"), json={"endSec": 40})
     assert too_long.status_code == 422
     assert client.patch(f"/clips/{clip_id}", headers=auth(client, "usr_brand_nordic"), json={"hookText": "x"}).status_code == 403
+
+
+def test_event_lists_all_its_recordings(app_client):
+    client, app = app_client
+    first = upload_footage(client, seconds=48).json()
+    second = upload_footage(client, seconds=30).json()
+    listed = client.get(f"/campaigns/{EVENT}/footage", headers=auth(client, "usr_brand_volt"))
+    assert listed.status_code == 200
+    assert [f["id"] for f in listed.json()] == [second["id"], first["id"]]  # newest first
+    assert [f["durationSec"] for f in listed.json()] == [30.0, 48.0]
+    put_demo_clips(app)
+    for footage in (first, second):  # clipping one recording does not replace the other's clips
+        client.post(f"/footage/{footage['id']}/clips", headers=auth(client, "usr_brand_volt"), json={"mode": "HIGHLIGHTS"})
+    sources = {c["footageId"] for c in client.get(f"/campaigns/{EVENT}/clips", headers=auth(client, "usr_brand_volt")).json()}
+    assert sources == {first["id"], second["id"]}
+    assert client.get(f"/campaigns/{EVENT}/footage", headers=auth(client, "usr_brand_nordic")).status_code == 403
+    assert client.get(f"/campaigns/{EVENT}/footage", headers=auth(client, "usr_inf_andrei")).status_code == 403
