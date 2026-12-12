@@ -71,6 +71,7 @@ export function submissionState(row: Submission, viewer: "BRAND" | "INFLUENCER")
     case "VERIFIED":
       if (row.payoutStatus === "AWAITING_BUDGET") return { label: "Passed, not paid yet", tone: "wait", hint: brand ? "This video passed but the budget is used up. Top up to pay it." : "Your video passed. You’re paid as soon as the brand adds budget." };
       if (row.payoutStatus === "LIMIT_REACHED") return { label: "Passed, limit reached", tone: "muted", hint: "This influencer already has the maximum number of paid videos for the event." };
+      if (row.payoutStatus !== "PAID") return { label: "Verified", tone: "wait", hint: "Payment hasn’t been confirmed yet." };
       return { label: "Verified and paid", tone: "good", hint: brand ? "Every rule passed and the influencer was paid." : "Every rule passed and the money is in your wallet." };
   }
 }

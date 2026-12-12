@@ -96,7 +96,7 @@ const httpApi: Api = {
   createCampaign: (logo, data) => call("POST", "/campaigns", upload("logo", logo, data)),
   campaigns: mine => call("GET", mine ? "/campaigns?mine=true" : "/campaigns"),
   campaign: key => call("GET", `/campaigns/${id(key)}`),
-  topUp: (key, amountEur, addVideos) => call("POST", `/campaigns/${id(key)}/top-up`, { amountEur, ...(addVideos && { addVideos }) }),
+  topUp: (key, amountEur, addVideos) => call("POST", `/campaigns/${id(key)}/top-up`, { amountEur, ...(addVideos !== undefined && { addVideos }) }),
   suggestedInfluencers: key => call("GET", `/campaigns/${id(key)}/suggested-influencers`),
   influencers: () => call("GET", "/influencers"),
   sendOffer: offer => call("POST", "/offers", offer),

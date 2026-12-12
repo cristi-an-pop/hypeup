@@ -10,8 +10,8 @@ import { isActive, tiktokLive, useCamera, type LiveStatus, type Wanted } from "@
 type Source = "TIKTOK" | "CAMERA";
 
 /** Connects a running live to the event. Its clips show up in the list below while it is still on. */
-export function LivePanel({ event, tiktok, reload, processing }: {
-  event: Campaign; tiktok?: LiveStatus | null; reload: () => Promise<void>; processing: boolean;
+export function LivePanel({ event, tiktok, reload, processing, expanded }: {
+  event: Campaign; tiktok?: LiveStatus | null; reload: () => Promise<void>; processing: boolean; expanded: boolean;
 }) {
   const [source, setSource] = useState<Source>(isMock ? "CAMERA" : "TIKTOK");
   const [allowed, setAllowed] = useState(false);
@@ -40,7 +40,7 @@ export function LivePanel({ event, tiktok, reload, processing }: {
     onStop={() => run(async () => { await tiktokLive.stop(event.id); await reload(); })} />;
 
   const last = source === "CAMERA" ? camera.status : tiktok;
-  return <form className="panel stack" onSubmit={connect}>
+  return <form className="panel stack" hidden={!expanded} onSubmit={connect}>
     <h2>Connect a live</h2>
     <div className="choice" role="radiogroup" aria-label="Where the live comes from">
       <label><input type="radio" name="source" checked={source === "TIKTOK"} disabled={isMock} onChange={() => setSource("TIKTOK")} />TikTok Live
