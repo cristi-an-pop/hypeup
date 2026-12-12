@@ -97,6 +97,7 @@ const event = await api<Campaign>('/campaigns', token, { method: 'POST', body: f
 | Influencer: send a video | `POST /submissions` multipart: `video` (`.mp4`, up to 100 MB, must be a playable MP4 or `400 UNREADABLE_VIDEO`) + `data` = `{campaignId, platform, caption, postUrl?, offerId?}` → `Submission` (`PENDING`). If `offerId` is left out and the influencer has an accepted, unused offer for this event, it is attached automatically |
 | Influencer: result | Poll `GET /submissions/{id}` every 2 s until `status` is not `PENDING`/`AUDITING`, then `GET /submissions/{id}/scorecard` |
 | Influencer: wallet | `GET /me` → `influencer.walletBalanceEur`; history `GET /influencers/me/ledger` |
+| Influencer: my profile | `GET /me` → `influencer.tags` (and handle, city, followers). Show the tags read-only: influencers can't change them |
 | Anywhere | `GET /health`, `GET /tags` (the predefined tag list), `GET /influencers?tag=&zone=`, `GET /influencers/{id}` |
 
 ### Statuses to label

@@ -44,7 +44,6 @@
 | --- | --- | --- | --- |
 | `GET /influencers` | BRAND | query `?tag=&zone=` | `Influencer[]` |
 | `GET /influencers/{id}` | any | — | `Influencer` |
-| `PATCH /influencers/me` | INFLUENCER | `{ tags?, zone? }` | `Influencer` |
 
 ### Blind offers (Pillar III)
 
@@ -129,3 +128,5 @@ On a finished audit the api, in one database transaction:
 > [2026-12-12 16:16] [@dorianpop1512@gmail.com] `EventClip` has an optional `reason`: one sentence telling the user why the moment was picked. `POST /footage/{id}/clips` may return `[]` when nothing stands out.
 
 > [2026-12-12 16:41] [@david] Added `DELETE /campaigns/{id}` (owner brand; only events without videos or accepted offers).
+
+> [2026-12-12 16:42] [@david] Influencer tags are read-only: shown to the influencer (`GET /me` → `influencer.tags`) but not editable by them, so `PATCH /influencers/me` was removed. Tags come from HypeUp's profiling (seed data for now).
