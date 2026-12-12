@@ -29,7 +29,7 @@ export interface Campaign {
   title: string;
   description: string;
   websiteUrl: string;
-  targetAudience: string;
+  targetAudience?: string; // optional
   tags: string[];
   budgetEur: number;
   escrowRemainingEur: number;
