@@ -10,7 +10,7 @@
 - Auth: `Authorization: Bearer <token>` from `POST /auth/login`. Routes marked BRAND or INFLUENCER return `403` for the other role, and `403` when the caller does not own the resource (for example another brand's event).
 - Errors: `{"error": {"code": "BUDGET_EXHAUSTED", "message": "..."}}` with `400` invalid input, `401` no token, `403` wrong role or owner, `404` not found, `409` conflict (state does not allow it), `422` schema validation.
 - `BUDGET_EXHAUSTED` (`409`) carries `{ "freeEur": number, "neededEur": number }` in `error.details`, so the web app can show "€X left, this needs €Y: top up the budget or lower the price" with a **Top up** button.
-- [2026-12-12 13:43] [@david] Error codes used by the api: `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `VALIDATION_ERROR`, `UNKNOWN_USER`, `EVENT_CLOSED`, `BUDGET_EXHAUSTED`, `OFFER_NOT_ACCEPTED`, `OFFER_USED`, `UNSUPPORTED_FILE`, `FILE_TOO_LARGE`, `EMPTY_FILE`, `OFFER_PENDING`, `OFFER_ANSWERED`, `LIMIT_REACHED`, `UNREADABLE_VIDEO`, `WORKER_UNAVAILABLE`, `NOT_WAITING`, `NOT_IN_REVIEW`, `AUDIT_IN_PROGRESS`, `INTERNAL`. Uploads: videos `.mp4` up to 100 MB, logos png/jpg/webp up to 5 MB. Responses leave out fields that are null.
+- [2026-12-12 13:43] [@david] Error codes used by the api: `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `VALIDATION_ERROR`, `UNKNOWN_USER`, `EVENT_CLOSED`, `BUDGET_EXHAUSTED`, `OFFER_NOT_ACCEPTED`, `OFFER_COMPLETED`, `UNSUPPORTED_FILE`, `FILE_TOO_LARGE`, `EMPTY_FILE`, `OFFER_PENDING`, `OFFER_ANSWERED`, `LIMIT_REACHED`, `UNREADABLE_VIDEO`, `WORKER_UNAVAILABLE`, `NOT_WAITING`, `NOT_IN_REVIEW`, `AUDIT_IN_PROGRESS`, `INTERNAL`. Uploads: videos `.mp4` up to 100 MB, logos png/jpg/webp up to 5 MB. Responses leave out fields that are null.
 - Uploaded files are served at `GET /media/...` and referenced by URL in responses (`logoUrl`, `videoUrl`, `clipUrl`).
 - Mock modes: `NEXT_PUBLIC_USE_MOCK=true` makes the web app read fixtures instead of the api; `MOCK_AI=true` makes the ai-worker return deterministic results.
 
@@ -49,10 +49,10 @@
 
 | Method and path | Role | Body | Returns | Notes |
 | --- | --- | --- | --- | --- |
-| `POST /offers` | BRAND owner | `{ campaignId, influencerId, offeredPayoutEur, message }` | `BlindOffer` | Sending is the brand's approval of the price. `409 BUDGET_EXHAUSTED` if `offeredPayoutEur > escrowRemainingEur − committedEur`; otherwise adds it to `committedEur`. `409` if the event is closed or an offer to this influencer is already pending. |
+| `POST /offers` | BRAND owner | `{ campaignId, influencerId, offeredPayoutEur, message, videoCount? }` (`videoCount` default 1) | `BlindOffer` | Sending is the brand's approval of the price per video. `409 BUDGET_EXHAUSTED` if `offeredPayoutEur × videoCount > escrowRemainingEur − committedEur`; otherwise adds that to `committedEur`. The offer's videos are not limited by `maxVideosPerInfluencer`. `409` if the event is closed or an offer to this influencer is already pending. |
 | `GET /offers` | any | query `?campaignId=` (brand) | `BlindOffer[]` | Influencers get their own offers. |
 | `POST /offers/{id}/accept` | INFLUENCER (recipient) | — | `BlindOffer` | `409` unless `PENDING`. |
-| `POST /offers/{id}/decline` | INFLUENCER (recipient) | — | `BlindOffer` | `409` unless `PENDING`. Releases the price from `committedEur`. |
+| `POST /offers/{id}/decline` | INFLUENCER (recipient) | — | `BlindOffer` | `409` unless `PENDING`. Releases `offeredPayoutEur × videoCount` from `committedEur`. |
 
 ### Submissions and verification (Pillar II)
 
@@ -69,7 +69,7 @@ On a finished audit the api, in one database transaction:
 1. Stores the scorecard.
 2. If `AWAITING_METRICS` (content rules passed, views below `minViews`): sets `metricsDeadline = min(submittedAt + METRICS_RECHECK_MAX_DAYS, endsAt)`. A daily job (`METRICS_RECHECK_INTERVAL_HOURS`) scrapes the post again: views ≥ `minViews` → the metrics rule becomes `PASSED` and the submission `VERIFIED`; deadline reached → `FAILED`, `REJECTED`.
 3. If `VERIFIED`: price = accepted offer's `offeredPayoutEur` if `offerId` (already in `committedEur`), else `payoutPerVideoEur` (must fit in `escrowRemainingEur − committedEur`).
-   - Influencer already has `maxVideosPerInfluencer` paid videos here → `payoutStatus = LIMIT_REACHED`, no money moves.
+   - Offer video: the offer already has `videosPaid = videoCount` → `payoutStatus = LIMIT_REACHED`. Several videos can be sent for one offer and checked in parallel; the first ones to pass are paid. Open-call video: the influencer already has `maxVideosPerInfluencer` paid open-call videos → `LIMIT_REACHED`. No money moves in either case.
    - Not enough budget → `payoutStatus = AWAITING_BUDGET`, no money moves, and the brand sees a warning: "A video passed but the budget is used up: top up to pay it." A top-up pays it.
    - Otherwise decrease `escrowRemainingEur` (and `committedEur` for an offer) by the price, write `RELEASE` (net) and `FEE`, add the net to the influencer's wallet, `payoutStatus = PAID`. A unique index on `RELEASE.submissionId` prevents paying twice.
 
@@ -116,3 +116,5 @@ On a finished audit the api, in one database transaction:
 > [2026-12-12 13:59] [@david] `/audit` also takes `influencerHandle` and `sponsorLogoPath` (the event logo, as a reference image), as the worker already accepts. The api decides rule 1.1 (`metrics_views`) itself from the numbers it read, and recomputes the status, so a video with an unreadable post is never paid by mistake.
 
 > [2026-12-12 14:45] [@david] Bug review: a video keeps the price it was sent at (offer price or the event's price then); one live video per offer; closing runs the final views check first and waits (`409 AUDIT_IN_PROGRESS`) while a video is being checked; an earlier `endsAt` moves views deadlines with it; edits are checked against free money; declines, edits and limit releases pay videos waiting for budget; top-up without `addVideos` adds the slots the amount pays for; if the worker fails in `WORKER_MODE=worker`, checks that need the video are `ERROR` → `NEEDS_REVIEW` (new review route) instead of being paid on the caption alone.
+
+> [2026-12-12 15:26] [@david] Offers can pay for several videos (`videoCount`, progress in `videosPaid`; status stays `ACCEPTED`). Uploads for an offer are checked in parallel and the first ones to pass are paid; `409 OFFER_COMPLETED` once all its videos are paid (replaces `OFFER_USED`).

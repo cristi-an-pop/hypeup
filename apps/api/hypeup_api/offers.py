@@ -21,8 +21,9 @@ router = APIRouter()
 class NewOffer(BaseModel):
     campaignId: str
     influencerId: str
-    offeredPayoutEur: Decimal = Field(gt=0, max_digits=9, decimal_places=2)
+    offeredPayoutEur: Decimal = Field(gt=0, max_digits=9, decimal_places=2)  # per video
     message: str = Field(min_length=1, max_length=1000)
+    videoCount: int = Field(default=1, ge=1, le=100)  # videos the offer pays for
 
 
 def budget_error(free_cents: int, needed_cents: int) -> ApiError:
@@ -39,23 +40,21 @@ def send_offer(body: NewOffer, user: User = Depends(brand_user), store: Store = 
     if store.get_influencer(body.influencerId) is None:
         raise not_found("Influencer")
     price = db.cents(body.offeredPayoutEur)
+    total = price * body.videoCount  # set aside now for all the offer's videos
     offer_id = new_id("off")
     with store.conn() as c, db.transaction(c):
         if c.execute("SELECT 1 FROM offers WHERE campaign_id = ? AND influencer_id = ? AND status = 'PENDING'",
                      (campaign.id, body.influencerId)).fetchone():
             raise ApiError(409, "OFFER_PENDING", "An offer to this influencer is already waiting for an answer")
-        paid = c.execute("SELECT COUNT(*) FROM ledger_entries WHERE type = 'RELEASE' AND campaign_id = ? "
-                         "AND influencer_id = ?", (campaign.id, body.influencerId)).fetchone()[0]
-        if paid >= campaign.maxVideosPerInfluencer:
-            raise ApiError(409, "LIMIT_REACHED", "This influencer was already paid the maximum number of videos here")
         reserved = c.execute("UPDATE campaigns SET committed_cents = committed_cents + ? WHERE id = ? AND status = 'OPEN' "
-                             "AND escrow_remaining_cents - committed_cents >= ?", (price, campaign.id, price)).rowcount
+                             "AND escrow_remaining_cents - committed_cents >= ?", (total, campaign.id, total)).rowcount
         if not reserved:
             free = c.execute("SELECT escrow_remaining_cents - committed_cents FROM campaigns WHERE id = ?",
                              (campaign.id,)).fetchone()[0]
-            raise budget_error(free, price)
-        c.execute("INSERT INTO offers VALUES (?, ?, ?, ?, ?, 'PENDING', ?)",
-                  (offer_id, campaign.id, body.influencerId, price, body.message, clock.iso(clock.now())))
+            raise budget_error(free, total)
+        c.execute("INSERT INTO offers (id, campaign_id, influencer_id, offered_cents, message, status, created_at, "
+                  "video_count, videos_paid) VALUES (?, ?, ?, ?, ?, 'PENDING', ?, ?, 0)",
+                  (offer_id, campaign.id, body.influencerId, price, body.message, clock.iso(clock.now()), body.videoCount))
     return store.get_offer(offer_id)
 
 
@@ -84,9 +83,10 @@ def _answer(offer_id: str, user: User, store: Store, accept: bool) -> BlindOffer
                             ("ACCEPTED" if accept else "DECLINED", offer_id)).rowcount
         if not changed:
             raise ApiError(409, "OFFER_ANSWERED", f"The offer is already {store.get_offer(offer_id).status.lower()}")
-        if not accept:
+        if not accept:  # a pending offer has no paid videos: free everything it set aside
+            total = db.cents(offer.offeredPayoutEur) * offer.videoCount
             c.execute("UPDATE campaigns SET committed_cents = committed_cents - ? WHERE id = ? AND committed_cents >= ?",
-                      (db.cents(offer.offeredPayoutEur), offer.campaignId, db.cents(offer.offeredPayoutEur)))
+                      (total, offer.campaignId, total))
     return store.get_offer(offer_id)
 
 

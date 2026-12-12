@@ -56,10 +56,12 @@ CREATE TABLE IF NOT EXISTS offers (
   id TEXT PRIMARY KEY,
   campaign_id TEXT NOT NULL REFERENCES campaigns(id),
   influencer_id TEXT NOT NULL REFERENCES influencers(id),
-  offered_cents INTEGER NOT NULL CHECK (offered_cents > 0),
+  offered_cents INTEGER NOT NULL CHECK (offered_cents > 0),  -- per video
   message TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('PENDING', 'ACCEPTED', 'DECLINED')),
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  video_count INTEGER NOT NULL DEFAULT 1 CHECK (video_count >= 1),
+  videos_paid INTEGER NOT NULL DEFAULT 0 CHECK (videos_paid >= 0 AND videos_paid <= video_count)
 );
 CREATE TABLE IF NOT EXISTS submissions (
   id TEXT PRIMARY KEY,
@@ -76,9 +78,8 @@ CREATE TABLE IF NOT EXISTS submissions (
   payout_status TEXT,
   price_cents INTEGER                  -- price fixed when the video was sent (offer price or the event's price then)
 );
--- One live video per offer: a double submit cannot use the same offer twice (rejected/needs-review ones don't count).
-CREATE UNIQUE INDEX IF NOT EXISTS ux_submission_offer ON submissions(offer_id)
-  WHERE offer_id IS NOT NULL AND status NOT IN ('REJECTED', 'NEEDS_REVIEW');
+-- Several videos may be sent for one offer in parallel; the offer's videos_paid counter decides which are paid.
+DROP INDEX IF EXISTS ux_submission_offer;
 CREATE TABLE IF NOT EXISTS scorecards (
   submission_id TEXT PRIMARY KEY REFERENCES submissions(id),
   doc TEXT NOT NULL                    -- JSON AuditScorecard
@@ -131,6 +132,10 @@ def init(path: Path) -> None:
         columns = {r[1] for r in conn.execute("PRAGMA table_info(submissions)")}
         if columns and "price_cents" not in columns:  # database created before this column existed
             conn.execute("ALTER TABLE submissions ADD COLUMN price_cents INTEGER")
+        offer_columns = {r[1] for r in conn.execute("PRAGMA table_info(offers)")}
+        if offer_columns and "video_count" not in offer_columns:
+            conn.execute("ALTER TABLE offers ADD COLUMN video_count INTEGER NOT NULL DEFAULT 1 CHECK (video_count >= 1)")
+            conn.execute("ALTER TABLE offers ADD COLUMN videos_paid INTEGER NOT NULL DEFAULT 0 CHECK (videos_paid >= 0)")
         conn.executescript(SCHEMA)
     finally:
         conn.close()

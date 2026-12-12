@@ -82,10 +82,10 @@ Unique index on `ledger_entries(submissionId)` where `type = 'RELEASE'`, so one 
 ### Operations
 
 1. **Create event** (`POST /campaigns`), one transaction: `escrowRemainingEur = budgetEur`, `committedEur = 0`; insert `LOCK` for `budgetEur`.
-2. **Send offer** (`POST /offers`): the brand approves the price by sending it. `UPDATE campaigns SET committedEur = committedEur + :price WHERE id = :id AND escrowRemainingEur - committedEur >= :price`. If no row changed, return `409 BUDGET_EXHAUSTED` with the free amount: the brand tops up or lowers the price. A declined or lapsed offer subtracts its price from `committedEur` again.
+2. **Send offer** (`POST /offers`): the brand approves the price by sending it. *([2026-12-12 15:26] [@david] An offer can cover several videos: `:price` below is price per video × `videoCount`; each paid video raises the offer's `videosPaid` until it equals `videoCount`.)* `UPDATE campaigns SET committedEur = committedEur + :price WHERE id = :id AND escrowRemainingEur - committedEur >= :price`. If no row changed, return `409 BUDGET_EXHAUSTED` with the free amount: the brand tops up or lowers the price. A declined or lapsed offer subtracts its price from `committedEur` again.
 3. **Submission `VERIFIED`**, one transaction:
    - Price `P` = the accepted offer's `offeredPayoutEur` if the submission has `offerId`, otherwise `payoutPerVideoEur`.
-   - If the influencer already has `maxVideosPerInfluencer` `RELEASE` rows in this event: no payment, `payoutStatus = LIMIT_REACHED`.
+   - Offer video whose offer already has all its videos paid, or open-call video when the influencer already has `maxVideosPerInfluencer` paid open-call videos: no payment, `payoutStatus = LIMIT_REACHED`.
    - Offer video: `UPDATE campaigns SET escrowRemainingEur = escrowRemainingEur - :P, committedEur = committedEur - :P WHERE id = :id` (the money was committed when the offer was sent). Open-call video: `UPDATE campaigns SET escrowRemainingEur = escrowRemainingEur - :P WHERE id = :id AND escrowRemainingEur - committedEur >= :P`. If no row changed: no payment, `payoutStatus = AWAITING_BUDGET`, and the brand sees "a video passed but the budget is used up: top up to pay it".
    - `fee = to_cents(P × PLATFORM_FEE_PCT / 100)`, `net = P − fee`.
    - Insert `RELEASE` for `net` and `FEE` for `fee`. If the unique index rejects the `RELEASE`, the submission was already paid: roll back and return the stored result.

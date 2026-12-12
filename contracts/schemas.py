@@ -191,19 +191,32 @@ class Influencer(BaseModel):
 
 
 class BlindOffer(BaseModel):
-    """Brand -> chosen influencer. An accepted offer's price replaces payoutPerVideoEur for submissions that reference it.
+    """Brand -> chosen influencer: offeredPayoutEur for each of videoCount videos.
 
-    Sending it is the brand's approval of the price: refused (BUDGET_EXHAUSTED) if it exceeds the free budget,
-    otherwise added to Campaign.committedEur until it is paid, declined, or the event ends.
+    An accepted offer's price replaces payoutPerVideoEur for submissions that reference it. Sending it is the brand's
+    approval of the price: refused (BUDGET_EXHAUSTED) if offeredPayoutEur x videoCount exceeds the free budget,
+    otherwise added to Campaign.committedEur until paid, declined, or the event ends. The influencer may upload
+    several videos for it in parallel; the first ones that pass are paid until videosPaid == videoCount (complete;
+    later videos get payoutStatus LIMIT_REACHED). Status stays ACCEPTED when complete.
     """
     id: str
     campaignId: str
     influencerId: str
     influencerHandle: str  # display only
-    offeredPayoutEur: Annotated[Eur, Field(gt=0)]  # gross, before the platform fee
+    offeredPayoutEur: Annotated[Eur, Field(gt=0)]  # gross per video, before the platform fee
     message: str
     status: OfferStatus
     createdAt: IsoDateTime
+    videoCount: Annotated[int, Field(ge=1)] = 1  # videos the offer pays for
+    videosPaid: Count = 0  # complete when videosPaid == videoCount
+
+    @model_validator(mode="after")
+    def _videos(self):
+        if self.videosPaid > self.videoCount:
+            raise ValueError("videosPaid cannot exceed videoCount")
+        if self.videosPaid and self.status != "ACCEPTED":
+            raise ValueError("only an ACCEPTED offer can have paid videos")
+        return self
 
 
 class LogoDetection(BaseModel):

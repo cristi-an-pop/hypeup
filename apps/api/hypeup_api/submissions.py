@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile
@@ -64,9 +63,9 @@ def submit_video(request: Request, background: BackgroundTasks, video: UploadFil
         if (offer is None or offer.influencerId != profile.id or offer.campaignId != campaign.id
                 or offer.status != "ACCEPTED"):
             raise ApiError(409, "OFFER_NOT_ACCEPTED", "This is not your accepted offer for this event")
-        if store.offer_in_use(body.offerId):
-            raise ApiError(409, "OFFER_USED", "A video was already sent for this offer")
-    offer_id = body.offerId or store.unused_accepted_offer(campaign.id, profile.id)  # forgot to pick it: attach it
+        if offer.videosPaid >= offer.videoCount:
+            raise ApiError(409, "OFFER_COMPLETED", "This offer already has all its videos paid")
+    offer_id = body.offerId or store.open_accepted_offer(campaign.id, profile.id)  # forgot to pick it: attach it
 
     submission_id = new_id("sub")
     path, url = uploads.save(video, request.app.state.settings.uploads_dir, "submissions", submission_id,
@@ -78,11 +77,7 @@ def submit_video(request: Request, background: BackgroundTasks, video: UploadFil
                      platform=body.platform, videoUrl=url, postUrl=str(body.postUrl) if body.postUrl else None,
                      caption=body.caption, submittedAt=clock.now(), status="PENDING")
     price = store.get_offer(offer_id).offeredPayoutEur if offer_id else campaign.payoutPerVideoEur
-    try:
-        store.insert_submission(sub, db.cents(price))
-    except sqlite3.IntegrityError:  # a second submit with the same offer raced past the check above
-        path.unlink(missing_ok=True)
-        raise ApiError(409, "OFFER_USED", "A video was already sent for this offer")
+    store.insert_submission(sub, db.cents(price))  # several videos per offer are fine; the payout decides who is paid
     background.add_task(run_audit, store, request.app.state.settings, submission_id, str(path))
     return sub
 
@@ -116,10 +111,7 @@ def review_submission(submission_id: str, decision: ReviewDecision, request: Req
     sub = visible_submission(store, submission_id, user)
     if sub.status != "NEEDS_REVIEW":
         raise ApiError(409, "NOT_IN_REVIEW", f"Only submissions that need review can be decided (this one is {sub.status})")
-    try:
-        result = payouts.review(store, request.app.state.settings, submission_id, decision.approve)
-    except sqlite3.IntegrityError:
-        raise ApiError(409, "OFFER_USED", "Another video already uses this offer; reject this one instead")
+    result = payouts.review(store, request.app.state.settings, submission_id, decision.approve)
     payouts.pay_waiting(store, request.app.state.settings, result.campaignId)
     return store.get_submission(submission_id)
 

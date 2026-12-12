@@ -183,16 +183,16 @@ def test_settle_twice_pays_once(tmp_path):
 def test_accepted_offer_pays_its_own_price(tmp_path):
     client, app = make(tmp_path)
     with sqlite3.connect(app.state.settings.database_path) as c:  # offers are sent in M2; insert one directly
-        c.execute("INSERT INTO offers VALUES ('off_1', ?, 'inf_andrei_tiktok', 15000, 'Hi', 'ACCEPTED', '2026-12-12T10:00:00Z')",
-                  (EVENT,))
+        c.execute("INSERT INTO offers (id, campaign_id, influencer_id, offered_cents, message, status, created_at) "
+                  "VALUES ('off_1', ?, 'inf_andrei_tiktok', 15000, 'Hi', 'ACCEPTED', '2026-12-12T10:00:00Z')", (EVENT,))
         c.execute("UPDATE campaigns SET committed_cents = 15000 WHERE id = ?", (EVENT,))
     sub_id = submit(client, "usr_inf_andrei", offer_id="off_1").json()["id"]
     card = client.get(f"/submissions/{sub_id}/scorecard", headers=auth(client, "usr_inf_andrei")).json()
     assert (card["payoutGrossEur"], card["feeEur"], card["payoutReleasedEur"]) == (150.0, 15.0, 135.0)
     after = event(client)
     assert after["escrowRemainingEur"] == 150.0 and after["committedEur"] == 0
-    again = submit(client, "usr_inf_andrei", offer_id="off_1")
-    assert again.status_code == 409 and again.json()["error"]["code"] == "OFFER_USED"
+    again = submit(client, "usr_inf_andrei", offer_id="off_1")  # the offer was for one video and it is paid
+    assert again.status_code == 409 and again.json()["error"]["code"] == "OFFER_COMPLETED"
     other = submit(client, "usr_inf_vlad", offer_id="off_1")
     assert other.json()["error"]["code"] == "OFFER_NOT_ACCEPTED"
 

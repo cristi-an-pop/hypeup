@@ -14,7 +14,7 @@
 | Clip | A 7–15 s cut of footage suggested by Pillar I. | `EventClip` |
 | Submission | A video an influencer sends to an event for verification. | `Submission` |
 | Scorecard | Pillar II's verdict on a submission, one result per rule. | `AuditScorecard` |
-| Blind offer | A price and message a brand sends to an influencer it chose, even if they did not apply. | `BlindOffer` |
+| Blind offer | A price per video, a number of videos (default 1) and a message that a brand sends to an influencer it chose, even if they did not apply. | `BlindOffer` |
 | Organic lead | An existing post that already promotes the brand, found by the popular clips check. | `OrganicLead` |
 | Held funds | The event's budget, held until videos pass. Say "held", not "escrow", in the UI. | `escrowRemainingEur`, `LedgerEntry` |
 

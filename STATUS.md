@@ -18,7 +18,7 @@
 | Git User | Lane | Branch | Task | Updated |
 | :--- | :--- | :--- | :--- | :--- |
 | @Cristian Andrei Pop | SWE 3 — AI Auditor & Clip Studio | `main` | [2026-12-12 14:29] [@Cristian Andrei Pop] Integration testing with `apps/api` (`8000`) & `apps/web` (`3000`) + testing 1 spoken Romanian clip (`TRANSCRIPT_TARGETED` path) + optional C7 (plus David's note on FFmpeg-missing guard in mock `_extract_frame` & `services/ai-worker/run.sh`) | 2026-12-12 14:29 |
-| @david | SWE 2 — Backend API | `main` | [2026-12-12 14:45] [@david] Full bug review done: 16 issues fixed (money, closing, offers, uploads, restarts), 70 api tests; integration guide `apps/api/SKILLS.md`; checked end to end with Cristian's new clip pipeline (real 9:16 clips) in mock mode. Worker failure now → NEEDS_REVIEW + review route | 2026-12-12 14:45 |
+| @david | SWE 2 — Backend API | `main` | [2026-12-12 15:26] [@david] Multi-video offers (`videoCount`/`videosPaid`), parallel uploads per offer (first to pass is paid); 73 api tests. Dorian: offers now accept optional `videoCount` and return `videoCount`/`videosPaid`; no status change, so current screens still work | 2026-12-12 15:26 |
 | @dorianpop1512@gmail.com | SWE 1 — Web | `main` | [2026-12-12 14:48] [@dorianpop1512@gmail.com] W1–W8 built in `apps/web`, tested offline and against the real api. L2 done: **Connect a live** in the Clips tab (TikTok link or camera test, optional Romanian phrase). Next: own phone live (L1, L3), stage rehearsal (W9) | 2026-12-12 14:48 |
 
 ## Blocked / Needs Sync

@@ -52,19 +52,20 @@ def _pay(c: sqlite3.Connection, settings: Settings, sub: sqlite3.Row, camp: sqli
         price = c.execute("SELECT offered_cents FROM offers WHERE id = ?", (sub["offer_id"],)).fetchone()["offered_cents"]
     else:
         price = camp["payout_per_video_cents"]
-    if from_offer and c.execute(
-            "SELECT 1 FROM ledger_entries l JOIN submissions s ON s.id = l.submission_id "
-            "WHERE l.type = 'RELEASE' AND s.offer_id = ? AND s.id != ?", (sub["offer_id"], sub["id"])).fetchone():
-        return Payment("LIMIT_REACHED")  # this offer was already paid once; its money is already spent
-
-    paid_by_influencer = c.execute(
-        "SELECT COUNT(*) FROM ledger_entries WHERE type = 'RELEASE' AND campaign_id = ? AND influencer_id = ?",
-        (camp["id"], sub["influencer_id"])).fetchone()[0]
-    if paid_by_influencer >= camp["max_videos_per_influencer"]:
-        if from_offer:  # the offer can no longer be paid: free its commitment
-            c.execute("UPDATE campaigns SET committed_cents = committed_cents - ? WHERE id = ? AND committed_cents >= ?",
-                      (price, camp["id"], price))
-        return Payment("LIMIT_REACHED")
+    if from_offer:
+        # Videos for one offer may be checked in parallel: the first ones to pass are paid until the offer has all its
+        # videos. Every payout runs under SQLite's write lock (BEGIN IMMEDIATE), so this read-then-update can't race.
+        offer = c.execute("SELECT video_count, videos_paid, status FROM offers WHERE id = ?", (sub["offer_id"],)).fetchone()
+        if offer["status"] != "ACCEPTED" or offer["videos_paid"] >= offer["video_count"]:
+            return Payment("LIMIT_REACHED")  # the offer is complete (or no longer valid); its money is already used
+    else:
+        # The per-influencer limit is for open-call videos; an offer sets its own number of videos.
+        paid_by_influencer = c.execute(
+            "SELECT COUNT(*) FROM ledger_entries l JOIN submissions s ON s.id = l.submission_id "
+            "WHERE l.type = 'RELEASE' AND l.campaign_id = ? AND l.influencer_id = ? AND s.offer_id IS NULL",
+            (camp["id"], sub["influencer_id"])).fetchone()[0]
+        if paid_by_influencer >= camp["max_videos_per_influencer"]:
+            return Payment("LIMIT_REACHED")
 
     paid_total = c.execute("SELECT COUNT(*) FROM ledger_entries WHERE type = 'RELEASE' AND campaign_id = ?",
                            (camp["id"],)).fetchone()[0]
@@ -82,6 +83,8 @@ def _pay(c: sqlite3.Connection, settings: Settings, sub: sqlite3.Row, camp: sqli
                           (price, camp["id"], price)).rowcount
     if not moved:
         return Payment("AWAITING_BUDGET")
+    if from_offer:
+        c.execute("UPDATE offers SET videos_paid = videos_paid + 1 WHERE id = ?", (sub["offer_id"],))
 
     payment = Payment("PAID", price, fee_cents(price, settings.platform_fee_pct))
     at = clock.iso(clock.now())
@@ -216,7 +219,7 @@ def final_checks(store: Store, settings: Settings, campaign_id: str) -> None:
 
 def review(store: Store, settings: Settings, submission_id: str, approve: bool) -> Submission:
     """A person decides a NEEDS_REVIEW submission: the checks that could not run become PASSED (approve, then the
-    payout runs) or FAILED (reject). Raises sqlite3.IntegrityError if approving would reuse an offer already in use."""
+    payout runs) or FAILED (reject)."""
     verdict = "PASSED" if approve else "FAILED"
     note = f"{'Approved' if approve else 'Rejected'} by the brand after manual review"
     with store.conn() as c, db.transaction(c):

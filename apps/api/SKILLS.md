@@ -33,7 +33,7 @@ apps/api/run.sh          # api only, reloads on change
 | Creates | `POST /campaigns`, `/submissions`, `/offers`, `/campaigns/{id}/footage` return **201**. |
 | CORS | Allowed origins: `http://localhost:3000`, `http://127.0.0.1:3000` (`API_CORS_ORIGINS`). |
 
-Error codes: `UNAUTHORIZED` (401), `FORBIDDEN` (403, wrong role or not the owner), `NOT_FOUND` (404), `BAD_REQUEST` (400), `VALIDATION_ERROR` (422), `UNKNOWN_USER`, `EVENT_CLOSED`, `BUDGET_EXHAUSTED`, `OFFER_PENDING`, `OFFER_ANSWERED`, `OFFER_NOT_ACCEPTED`, `OFFER_USED`, `LIMIT_REACHED`, `NOT_WAITING` (409), `UNSUPPORTED_FILE`, `FILE_TOO_LARGE`, `EMPTY_FILE`, `UNREADABLE_VIDEO` (400), `WORKER_UNAVAILABLE` (503), `NOT_IN_REVIEW`, `AUDIT_IN_PROGRESS` (409), `INTERNAL` (500, unexpected; still JSON).
+Error codes: `UNAUTHORIZED` (401), `FORBIDDEN` (403, wrong role or not the owner), `NOT_FOUND` (404), `BAD_REQUEST` (400), `VALIDATION_ERROR` (422), `UNKNOWN_USER`, `EVENT_CLOSED`, `BUDGET_EXHAUSTED`, `OFFER_PENDING`, `OFFER_ANSWERED`, `OFFER_NOT_ACCEPTED`, `OFFER_COMPLETED`, `LIMIT_REACHED`, `NOT_WAITING` (409), `UNSUPPORTED_FILE`, `FILE_TOO_LARGE`, `EMPTY_FILE`, `UNREADABLE_VIDEO` (400), `WORKER_UNAVAILABLE` (503), `NOT_IN_REVIEW`, `AUDIT_IN_PROGRESS` (409), `INTERNAL` (500, unexpected; still JSON).
 
 ## 3. For the web app (Dorian)
 
@@ -86,7 +86,7 @@ const event = await api<Campaign>('/campaigns', token, { method: 'POST', body: f
 | Brand: transactions table | `GET /campaigns/{id}/ledger` → `LedgerEntry[]` (`LOCK`, `RELEASE`, `FEE`, `REFUND`) |
 | Brand: videos received | `GET /campaigns/{id}/submissions`; open one with `GET /submissions/{id}/scorecard` |
 | Brand: suggested influencers | `GET /campaigns/{id}/suggested-influencers?limit=10` → `[{influencer, score, reasons}]` |
-| Brand: send offer | `POST /offers {campaignId, influencerId, offeredPayoutEur, message}`. On `BUDGET_EXHAUSTED` show `error.message` ("€200.00 left, this needs €250.00: top up the budget or lower the price") and a **Top up** button |
+| Brand: send offer | `POST /offers {campaignId, influencerId, offeredPayoutEur, message, videoCount?}` (price per video; `videoCount` default 1, sets aside price × count). Show progress as `videosPaid` of `videoCount`. On `BUDGET_EXHAUSTED` show `error.message` ("€200.00 left, this needs €250.00: top up the budget or lower the price") and a **Top up** button |
 | Brand: top up | `POST /campaigns/{id}/top-up {amountEur, addVideos?}` → updated `Campaign`. Without `addVideos` it adds as many videos as the amount pays for at the event's price. Videos waiting for budget get paid right away |
 | Brand: change / close | `PATCH /campaigns/{id} {maxVideos?, payoutPerVideoEur?, endsAt?}` (a new price is for videos sent from now on); `POST /campaigns/{id}/close` refunds the rest after a last views check, or `409 AUDIT_IN_PROGRESS` while a video is being checked (retry shortly) |
 | Brand: clips | `POST /campaigns/{id}/footage` (multipart, field `video`, `.mp4`) → `Footage`; `POST /footage/{footageId}/clips {mode: 'HIGHLIGHTS' or 'SPONSOR'}` → `EventClip[]` (can take a while; show progress); `GET /campaigns/{id}/clips`; edit hook or trim with `PATCH /clips/{id} {hookText?, startSec?, endSec?}` (7–15 s) |
@@ -104,7 +104,7 @@ const event = await api<Campaign>('/campaigns', token, { method: 'POST', body: f
 | `PENDING`, `AUDITING` | | "Checking your video…" |
 | `VERIFIED` | `PAID` | "Approved, €X paid" (`scorecard.payoutReleasedEur`; split shown as gross, fee, net) |
 | `VERIFIED` | `AWAITING_BUDGET` | Influencer: "Approved, payment pending". Brand: warning "A video passed but the budget is used up" + **Top up** |
-| `VERIFIED` | `LIMIT_REACHED` | "Approved, not paid: this influencer already reached the event's limit" |
+| `VERIFIED` | `LIMIT_REACHED` | "Approved, not paid: the offer already has all its videos (or, without an offer, the influencer reached the event's limit)" |
 | `AWAITING_METRICS` | | "Waiting for views until {metricsDeadline}". Brand gets a **Re-check views** button: `POST /submissions/{id}/recheck-metrics` |
 | `REJECTED` | | "Rejected" + the failed rules |
 | `NEEDS_REVIEW` | | "Needs review" (a check could not run, e.g. the AI worker was down). Brand gets **Approve** / **Reject**: `POST /submissions/{id}/review {approve}`; approve pays it |

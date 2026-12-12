@@ -166,7 +166,8 @@ class Store:
     def _offer(r: sqlite3.Row) -> BlindOffer:
         return BlindOffer(id=r["id"], campaignId=r["campaign_id"], influencerId=r["influencer_id"],
                           influencerHandle=r["handle"], offeredPayoutEur=db.eur(r["offered_cents"]),
-                          message=r["message"], status=r["status"], createdAt=r["created_at"])
+                          message=r["message"], status=r["status"], createdAt=r["created_at"],
+                          videoCount=r["video_count"], videosPaid=r["videos_paid"])
 
     def get_offer(self, offer_id: str) -> BlindOffer | None:
         with self.conn() as c:
@@ -185,19 +186,12 @@ class Store:
         with self.conn() as c:
             return [self._offer(r) for r in c.execute(sql + " ORDER BY o.created_at DESC", args)]
 
-    def unused_accepted_offer(self, campaign_id: str, influencer_id: str) -> str | None:
-        """An accepted offer of this influencer for this event that no live video uses yet (oldest first)."""
+    def open_accepted_offer(self, campaign_id: str, influencer_id: str) -> str | None:
+        """An accepted offer of this influencer for this event that still has unpaid videos (oldest first)."""
         with self.conn() as c:
-            r = c.execute("SELECT o.id FROM offers o WHERE o.campaign_id = ? AND o.influencer_id = ? AND o.status = 'ACCEPTED' "
-                          "AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.offer_id = o.id "
-                          "AND s.status NOT IN ('REJECTED', 'NEEDS_REVIEW')) "
-                          "ORDER BY o.created_at LIMIT 1", (campaign_id, influencer_id)).fetchone()
+            r = c.execute("SELECT id FROM offers WHERE campaign_id = ? AND influencer_id = ? AND status = 'ACCEPTED' "
+                          "AND videos_paid < video_count ORDER BY created_at LIMIT 1", (campaign_id, influencer_id)).fetchone()
         return r["id"] if r else None
-
-    def offer_in_use(self, offer_id: str) -> bool:
-        with self.conn() as c:
-            return c.execute("SELECT 1 FROM submissions WHERE offer_id = ? AND status NOT IN ('REJECTED', 'NEEDS_REVIEW')",
-                             (offer_id,)).fetchone() is not None
 
     # ---- submissions and scorecards
     @staticmethod
@@ -208,7 +202,6 @@ class Store:
                           payoutStatus=r["payout_status"])
 
     def insert_submission(self, s: Submission, price_cents: int) -> None:
-        """Raises sqlite3.IntegrityError if another live video already uses the same offer."""
         with self.conn() as c:
             c.execute("INSERT INTO submissions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                       (s.id, s.campaignId, s.influencerId, s.offerId, s.platform, s.videoUrl, s.postUrl, s.caption,

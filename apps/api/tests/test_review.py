@@ -122,15 +122,59 @@ def _accept(client, influencer, user, price):
     return offer_id
 
 
-def test_1_one_offer_cannot_back_two_live_videos(tmp_path):
+def test_1_a_one_video_offer_pays_once(tmp_path):
+    """A one-video offer pays once, and the money set aside for another influencer's offer is untouched.
+    (Uploads still being checked in parallel are covered by test_1b.)"""
     client, app = make(tmp_path)
     offer_id = _accept(client, "inf_andrei_tiktok", "usr_inf_andrei", 100)
-    first = submit(client, "usr_inf_andrei", offer_id=offer_id).json()
-    from contracts.schemas import Submission
-    twin = Submission.model_validate({**first, "id": "sub_twin", "status": "PENDING"})
-    with pytest.raises(sqlite3.IntegrityError):  # what a racing double submit hits after passing the early check
-        app.state.store.insert_submission(twin, 10000)
-    assert event(client)["committedEur"] == 0 and [t for t, _ in ledger(client)].count("RELEASE") == 1
+    _accept(client, "inf_vlad_tiktok", "usr_inf_vlad", 100)
+    first = submit(client, "usr_inf_andrei", offer_id=offer_id)
+    assert get(client, first.json()["id"])["payoutStatus"] == "PAID"
+    second = submit(client, "usr_inf_andrei", offer_id=offer_id)  # sent after the first was paid
+    assert second.status_code == 409 and second.json()["error"]["code"] == "OFFER_COMPLETED"
+    assert event(client)["committedEur"] == 100.0  # only Vlad's offer is still set aside
+    assert get(client, submit(client, "usr_inf_vlad").json()["id"])["payoutStatus"] == "PAID"  # auto-attached, paid
+
+
+def test_1b_the_first_video_to_pass_is_paid_not_the_first_sent(tmp_path):
+    client, app = make(tmp_path)
+    offer_id = _accept(client, "inf_andrei_tiktok", "usr_inf_andrei", 100)
+    with sqlite3.connect(app.state.settings.database_path) as c:  # two uploads still being checked
+        for sid, at in (("sub_early", "2026-12-12T10:00:00Z"), ("sub_late", "2026-12-12T10:05:00Z")):
+            c.execute("INSERT INTO submissions VALUES (?, ?, 'inf_andrei_tiktok', ?, 'TIKTOK', '/media/x.mp4', NULL, "
+                      "'VOLT #VOLT #Sunwave #ad', ?, 'AUDITING', NULL, NULL, 10000)", (sid, EVENT, offer_id, at))
+    from hypeup_api.audit import run_audit
+    run_audit(app.state.store, app.state.settings, "sub_late", "/nonexistent.mp4")   # finishes first
+    run_audit(app.state.store, app.state.settings, "sub_early", "/nonexistent.mp4")
+    assert get(client, "sub_late")["payoutStatus"] == "PAID" and get(client, "sub_early")["payoutStatus"] == "LIMIT_REACHED"
+
+
+def test_1c_offer_for_several_videos(tmp_path):
+    client, _ = make(tmp_path)
+    too_big = client.post("/offers", headers=auth(client, "usr_brand_volt"), json={
+        "campaignId": EVENT, "influencerId": "inf_andrei_tiktok", "offeredPayoutEur": 100, "videoCount": 4, "message": "Hi"})
+    assert too_big.json()["error"]["details"] == {"freeEur": 300.0, "neededEur": 400.0}
+    sent = client.post("/offers", headers=auth(client, "usr_brand_volt"), json={
+        "campaignId": EVENT, "influencerId": "inf_andrei_tiktok", "offeredPayoutEur": 100, "videoCount": 2, "message": "Hi"}).json()
+    assert sent["videoCount"] == 2 and sent["videosPaid"] == 0 and event(client)["committedEur"] == 200.0
+    client.post(f"/offers/{sent['id']}/accept", headers=auth(client, "usr_inf_andrei"))
+    results = [get(client, submit(client, "usr_inf_andrei", offer_id=sent["id"]).json()["id"])["payoutStatus"]
+               for _ in range(2)]
+    assert results == ["PAID", "PAID"]  # more than the event's 1-per-influencer limit, because the offer asked for 2
+    done = client.get(f"/offers?campaignId={EVENT}", headers=auth(client, "usr_brand_volt")).json()[0]
+    assert done["videosPaid"] == 2 and done["status"] == "ACCEPTED" and event(client)["committedEur"] == 0
+    assert submit(client, "usr_inf_andrei", offer_id=sent["id"]).json()["error"]["code"] == "OFFER_COMPLETED"
+    open_call = submit(client, "usr_inf_andrei").json()  # complete offers are not auto-attached
+    assert "offerId" not in open_call and get(client, open_call["id"])["payoutStatus"] == "PAID"
+
+
+def test_1d_declining_a_multi_video_offer_frees_all_of_it(tmp_path):
+    client, _ = make(tmp_path)
+    sent = client.post("/offers", headers=auth(client, "usr_brand_volt"), json={
+        "campaignId": EVENT, "influencerId": "inf_vlad_tiktok", "offeredPayoutEur": 100, "videoCount": 3, "message": "Hi"}).json()
+    assert event(client)["committedEur"] == 300.0
+    client.post(f"/offers/{sent['id']}/decline", headers=auth(client, "usr_inf_vlad"))
+    assert event(client)["committedEur"] == 0
 
 
 def test_2_waiting_video_keeps_the_price_it_was_sent_at(tmp_path):

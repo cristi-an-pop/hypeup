@@ -124,18 +124,23 @@ export interface Influencer {
   walletBalanceEur: Eur; // simulated payouts received (net of fee)
 }
 
-// Brand → chosen influencer. An accepted offer's price replaces payoutPerVideoEur for submissions that reference it.
-// Sending it is the brand's approval of the price: refused (BUDGET_EXHAUSTED) if it exceeds the free budget, otherwise
-// added to Campaign.committedEur until it is paid, declined, or the event ends.
+// Brand → chosen influencer: offeredPayoutEur for each of videoCount videos. An accepted offer's price replaces
+// payoutPerVideoEur for submissions that reference it. Sending it is the brand's approval of the price: refused
+// (BUDGET_EXHAUSTED) if offeredPayoutEur × videoCount exceeds the free budget, otherwise added to
+// Campaign.committedEur until paid, declined, or the event ends. The influencer may upload several videos for it in
+// parallel; the first ones that pass are paid until videosPaid = videoCount (the offer is then complete; later videos
+// get payoutStatus LIMIT_REACHED). Status stays ACCEPTED when complete.
 export interface BlindOffer {
   id: string;
   campaignId: string;
   influencerId: string;
   influencerHandle: string; // display only
-  offeredPayoutEur: Eur; // gross, before the platform fee
+  offeredPayoutEur: Eur; // gross per video, before the platform fee
   message: string;
   status: OfferStatus;
   createdAt: IsoDateTime;
+  videoCount?: number; // videos the offer pays for; absent = 1
+  videosPaid?: number; // 0..videoCount; absent = 0. Complete when videosPaid === videoCount
 }
 
 export interface LogoDetection {

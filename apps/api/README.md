@@ -46,7 +46,7 @@ The database is `hypeup.db` at the repo root (`DATABASE_URL`); it is created and
 | `POST /submissions/{id}/recheck-metrics` | Owner brand, only while `AWAITING_METRICS`: reads the post's numbers again and pays if views reached `minViews` (demo **Re-check views** button). `409 NOT_WAITING` otherwise |
 | `GET /submissions/{id}`, `GET /submissions/{id}/scorecard` | The influencer who sent it and the event's brand. Scorecard is `404` until the audit finishes |
 | `GET /influencers/me/ledger` | The influencer's `RELEASE` rows (wallet history) |
-| `POST /offers`, `GET /offers` (`?campaignId=`), `POST /offers/{id}/accept`, `/decline` | Sending sets the price aside (`committedEur`); `409 BUDGET_EXHAUSTED` with `freeEur`/`neededEur` if it doesn't fit, `OFFER_PENDING` if one is waiting, `LIMIT_REACHED` if the influencer is already paid the maximum. Declining frees the money |
+| `POST /offers`, `GET /offers` (`?campaignId=`), `POST /offers/{id}/accept`, `/decline` | Sending sets the price aside (`committedEur`); `409 BUDGET_EXHAUSTED` with `freeEur`/`neededEur` if it doesn't fit, `OFFER_PENDING` if one is waiting. `videoCount` (default 1) makes one offer pay for several videos: price × count is set aside, uploads are checked in parallel, the first ones to pass are paid, then `409 OFFER_COMPLETED`. Declining frees the money |
 | `POST /campaigns/{id}/top-up` | `{amountEur, addVideos?}`: another `LOCK`; without `addVideos` it adds as many videos as the amount pays for; then pays `AWAITING_BUDGET` videos oldest first |
 | `POST /suggestions/tags` | Worker `/suggest-tags`; offline: keyword match on the predefined tags (English and Romanian words) |
 | `GET /campaigns/{id}/suggested-influencers` | Shared tags (60%), a city named in the event text (15%), engagement (25%), with reasons |
@@ -62,7 +62,7 @@ The database is `hypeup.db` at the repo root (`DATABASE_URL`); it is created and
 
 **Payout.** When a video passes, one database transaction takes its price from the held budget (an accepted offer's price, or the event's price per video), pays the influencer the price minus `PLATFORM_FEE_PCT` (`RELEASE`) and records the fee (`FEE`). If the influencer reached `maxVideosPerInfluencer` the result is `LIMIT_REACHED`; if the money or the number of videos is used up, `AWAITING_BUDGET`. A second payment for the same submission is impossible (unique index).
 
-Errors use `{"error": {"code", "message", "details"?}}`. Codes so far: `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `VALIDATION_ERROR`, `UNKNOWN_USER`, `EVENT_CLOSED`, `BUDGET_EXHAUSTED`, `OFFER_NOT_ACCEPTED`, `OFFER_USED`, `UNSUPPORTED_FILE`, `FILE_TOO_LARGE`, `EMPTY_FILE`, `OFFER_PENDING`, `OFFER_ANSWERED`, `LIMIT_REACHED`, `UNREADABLE_VIDEO`, `WORKER_UNAVAILABLE`, `NOT_WAITING`. Money is stored in integer cents and returned as EUR numbers; dates are ISO 8601 UTC.
+Errors use `{"error": {"code", "message", "details"?}}`. Codes so far: `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `VALIDATION_ERROR`, `UNKNOWN_USER`, `EVENT_CLOSED`, `BUDGET_EXHAUSTED`, `OFFER_NOT_ACCEPTED`, `OFFER_COMPLETED`, `UNSUPPORTED_FILE`, `FILE_TOO_LARGE`, `EMPTY_FILE`, `OFFER_PENDING`, `OFFER_ANSWERED`, `LIMIT_REACHED`, `UNREADABLE_VIDEO`, `WORKER_UNAVAILABLE`, `NOT_WAITING`. Money is stored in integer cents and returned as EUR numbers; dates are ISO 8601 UTC.
 
 ## Settings
 
