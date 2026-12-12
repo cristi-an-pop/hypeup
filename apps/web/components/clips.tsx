@@ -310,12 +310,20 @@ export function ClipsTab({ event, standalone }: { event: Campaign; standalone?: 
 
   async function commitTrim(clipId: string, startSec: number, endSec: number, reframeOverride?: ReframeMethod) {
     await inspectorAction.run(async () => {
-      const updated = await api.editClip(clipId, {
-        startSec,
-        endSec,
-        ...(reframeOverride && { reframe: reframeOverride }),
-        reanalyze: true,
-      });
+      const target = ready.find(c => c.id === clipId);
+      const trimUnchanged = Boolean(
+        target
+        && Math.abs(startSec - target.startSec) <= 0.05
+        && Math.abs(endSec - target.endSec) <= 0.05,
+      );
+      const updated = reframeOverride && trimUnchanged
+        ? await api.analyzeClip(clipId, { reframeOverride })
+        : await api.editClip(clipId, {
+          startSec,
+          endSec,
+          ...(reframeOverride && { reframe: reframeOverride }),
+          reanalyze: true,
+        });
       update(prev => (prev ?? []).map(c => c.id === updated.id ? updated : c));
     });
   }
