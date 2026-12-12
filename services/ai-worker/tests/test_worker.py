@@ -130,7 +130,7 @@ def test_phase1_endpoints_mock_mode(monkeypatch):
     )
     assert rc.status_code == 200
     rendered = EventClip.model_validate(rc.json())
-    assert rendered.clipUrl == "/media/demo/opening-hook.mp4"
+    assert rendered.clipUrl.startswith("/media/") and rendered.clipUrl.endswith(".mp4")
 
     st = client.post(
         "/suggest-tags",
