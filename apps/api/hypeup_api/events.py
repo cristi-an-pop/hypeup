@@ -77,7 +77,7 @@ def create_event(request: Request, logo: UploadFile = File(...), data: str = For
 
 
 @router.patch("/campaigns/{campaign_id}", response_model=Campaign, response_model_exclude_none=True)
-def change_event(campaign_id: str, change: EventChange, user: User = Depends(brand_user),
+def change_event(campaign_id: str, change: EventChange, request: Request, user: User = Depends(brand_user),
                  store: Store = Depends(get_store)) -> Campaign:
     campaign = owned_campaign(store, campaign_id, user)
     if campaign.status != "OPEN":
@@ -93,16 +93,22 @@ def change_event(campaign_id: str, change: EventChange, user: User = Depends(bra
     if campaign.maxVideosPerInfluencer > max_videos:
         raise ApiError(400, "BAD_REQUEST", "maxVideos cannot be lower than maxVideosPerInfluencer")
     needed = (max_videos - paid) * price
-    if needed > campaign.escrowRemainingEur:
-        raise ApiError(409, "BUDGET_EXHAUSTED", "Not enough money held for this change: top up first",
-                       {"freeEur": float(campaign.escrowRemainingEur), "neededEur": float(needed)})
+    free = campaign.escrowRemainingEur - campaign.committedEur  # money promised to offers is not available
+    if needed > free:
+        raise ApiError(409, "BUDGET_EXHAUSTED", "Not enough free money for this change: top up first",
+                       {"freeEur": float(free), "neededEur": float(needed)})
     store.update_campaign_terms(campaign_id, max_videos, db.cents(price), clock.iso(ends_at))
+    with store.conn() as c:  # an earlier end also ends the views wait, so the final check runs before closing
+        c.execute("UPDATE submissions SET metrics_deadline = ? WHERE campaign_id = ? AND status = 'AWAITING_METRICS' "
+                  "AND metrics_deadline > ?", (clock.iso(ends_at), campaign_id, clock.iso(ends_at)))
+    payouts.pay_waiting(store, request.app.state.settings, campaign_id)  # more slots may pay waiting videos
     return store.get_campaign(campaign_id)
 
 
 class TopUp(BaseModel):
     amountEur: Decimal = Field(gt=0, max_digits=9, decimal_places=2)
-    addVideos: int = Field(default=0, ge=0, le=1000)
+    # Omitted: as many extra videos as the amount pays for at the event's price, so the money can actually be used.
+    addVideos: Optional[int] = Field(default=None, ge=0, le=1000)
 
 
 @router.post("/campaigns/{campaign_id}/top-up", response_model=Campaign, response_model_exclude_none=True)
@@ -113,9 +119,13 @@ def top_up(campaign_id: str, body: TopUp, request: Request, user: User = Depends
     if campaign.status != "OPEN":
         raise ApiError(409, "EVENT_CLOSED", "The event is closed")
     amount = db.cents(body.amountEur)
+    add_videos = body.addVideos if body.addVideos is not None else amount // db.cents(campaign.payoutPerVideoEur)
     with store.conn() as c, db.transaction(c):
-        c.execute("UPDATE campaigns SET budget_cents = budget_cents + ?, escrow_remaining_cents = escrow_remaining_cents + ?, "
-                  "max_videos = max_videos + ? WHERE id = ?", (amount, amount, body.addVideos, campaign_id))
+        added = c.execute("UPDATE campaigns SET budget_cents = budget_cents + ?, escrow_remaining_cents = "
+                          "escrow_remaining_cents + ?, max_videos = max_videos + ? WHERE id = ? AND status = 'OPEN'",
+                          (amount, amount, add_videos, campaign_id)).rowcount
+        if not added:  # closed between the check above and this update
+            raise ApiError(409, "EVENT_CLOSED", "The event is closed")
         store._ledger(c, campaign_id, "LOCK", amount, clock.iso(clock.now()))
     payouts.pay_waiting(store, request.app.state.settings, campaign_id)
     return store.get_campaign(campaign_id)
@@ -124,7 +134,8 @@ def top_up(campaign_id: str, body: TopUp, request: Request, user: User = Depends
 @router.post("/campaigns/{campaign_id}/close", response_model=Campaign, response_model_exclude_none=True)
 def close_event(campaign_id: str, user: User = Depends(brand_user), store: Store = Depends(get_store)) -> Campaign:
     owned_campaign(store, campaign_id, user)
-    store.close_campaign(campaign_id)
+    if store.close_campaign(campaign_id) == "BUSY":
+        raise ApiError(409, "AUDIT_IN_PROGRESS", "A video is still being checked; close the event again in a moment")
     return store.get_campaign(campaign_id)
 
 

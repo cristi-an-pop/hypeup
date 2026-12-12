@@ -84,12 +84,18 @@ def make_clips(footage_id: str, body: ClipRequest, request: Request, user: User 
                             **({"sponsorLogoPath": str(logo)} if logo and logo.is_file() else {}))
     try:
         answer = worker.post(settings, "/clips", request_body, timeout=settings.clips_timeout_sec)
+        # Keep the worker's clip ids: its /render-clip finds the clean (hook-free) cut by id, so a renamed clip would
+        # be re-cut without its logo-aware crop. Only ids already used by another footage or mode get a new one.
+        taken = {k.id for k in store.campaign_clips(footage.campaignId)
+                 if not (k.footageId == footage.id and k.mode == body.mode)}
         clips = []
         for item in answer[:body.maxClips]:
             clip = EventClip.model_validate(item)
             if clip.footageId != footage.id or clip.campaignId != footage.campaignId or clip.endSec > footage.durationSec + 0.05:
                 raise ValueError("worker clip does not belong to this footage")
-            clips.append(clip.model_copy(update={"id": new_id("clp"),
+            clip_id = clip.id if clip.id not in taken else new_id("clp")
+            taken.add(clip_id)
+            clips.append(clip.model_copy(update={"id": clip_id,
                                                  "clipUrl": media.path_to_url(settings.uploads_dir, clip.clipUrl)}))
     except (worker.WorkerUnavailable, ValidationError, ValueError, TypeError, AttributeError):
         clips = _offline_clips(settings, footage, body)

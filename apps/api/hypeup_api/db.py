@@ -73,8 +73,12 @@ CREATE TABLE IF NOT EXISTS submissions (
   submitted_at TEXT NOT NULL,
   status TEXT NOT NULL,
   metrics_deadline TEXT,
-  payout_status TEXT
+  payout_status TEXT,
+  price_cents INTEGER                  -- price fixed when the video was sent (offer price or the event's price then)
 );
+-- One live video per offer: a double submit cannot use the same offer twice (rejected/needs-review ones don't count).
+CREATE UNIQUE INDEX IF NOT EXISTS ux_submission_offer ON submissions(offer_id)
+  WHERE offer_id IS NOT NULL AND status NOT IN ('REJECTED', 'NEEDS_REVIEW');
 CREATE TABLE IF NOT EXISTS scorecards (
   submission_id TEXT PRIMARY KEY REFERENCES submissions(id),
   doc TEXT NOT NULL                    -- JSON AuditScorecard
@@ -123,6 +127,10 @@ def init(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = connect(path)
     try:
+        conn.execute("PRAGMA journal_mode = WAL")  # readers don't wait for the payout transaction
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(submissions)")}
+        if columns and "price_cents" not in columns:  # database created before this column existed
+            conn.execute("ALTER TABLE submissions ADD COLUMN price_cents INTEGER")
         conn.executescript(SCHEMA)
     finally:
         conn.close()

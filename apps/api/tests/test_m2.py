@@ -1,6 +1,5 @@
 """Milestone M2: offers and the budget, top-up paying waiting videos, suggestions, footage and clips. No network."""
 import json
-import struct
 
 import httpx
 import pytest
@@ -8,16 +7,7 @@ import pytest
 from contracts.schemas import TAGS, EventClip, SuggestedInfluencer
 from hypeup_api import worker
 
-from .test_m1 import EVENT, auth, event, ledger, make, submit
-
-
-def mp4(seconds: float) -> bytes:
-    """Smallest MP4 our duration reader accepts: ftyp + moov/mvhd (version 0, timescale 1000)."""
-    ftyp = struct.pack(">I4s4sI4s", 20, b"ftyp", b"isom", 0, b"isom")
-    mvhd_body = bytes(4) + struct.pack(">IIII", 0, 0, 1000, int(seconds * 1000)) + bytes(80)
-    mvhd = struct.pack(">I4s", 8 + len(mvhd_body), b"mvhd") + mvhd_body
-    moov = struct.pack(">I4s", 8 + len(mvhd), b"moov") + mvhd
-    return ftyp + moov
+from .test_m1 import EVENT, auth, event, ledger, make, mp4, submit
 
 
 @pytest.fixture()
@@ -189,6 +179,11 @@ def test_clips_from_worker_and_hook_edit(tmp_path, monkeypatch):
     sent = calls[0][1]
     assert calls[0][0] == "clips" and sent["brandName"] == "VOLT" and sent["sponsorLogoPath"].endswith("demo/volt.png")
     assert clips[0]["clipUrl"] == "/media/clips/w1.mp4" and clips[0]["reframe"] == "LOGO_AWARE_CROP"
+    assert clips[0]["id"] == "w1"  # kept, so the worker's re-render finds its clean cut
+    again = client.post(f"/footage/{footage_id}/clips", headers=auth(client, "usr_brand_volt"), json={"mode": "SPONSOR"}).json()
+    assert [c["id"] for c in again] == ["w1"]  # same footage and mode: replaced, no duplicate id
+    other = client.post(f"/footage/{footage_id}/clips", headers=auth(client, "usr_brand_volt"), json={"mode": "HIGHLIGHTS"}).json()
+    assert other[0]["id"] != "w1"  # a different mode reusing the id gets a new one
     clip_id = clips[0]["id"]
     edited = client.patch(f"/clips/{clip_id}", headers=auth(client, "usr_brand_volt"), json={"hookText": "Wait for it"}).json()
     assert edited["hookText"] == "Wait for it" and edited["clipUrl"] == "/media/clips/w1-v2.mp4"

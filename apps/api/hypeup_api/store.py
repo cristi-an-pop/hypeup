@@ -21,7 +21,8 @@ def new_id(prefix: str) -> str:
 class Store:
     def __init__(self, path: Path):
         self.path = path
-        self.sweepers: list = []  # run before events close (e.g. final views checks); set by the app
+        self.sweepers: list = []  # run on each sweep before events close (e.g. expired views checks); set by the app
+        self.before_close: list = []  # called with a campaign id right before it closes (final views checks)
         db.init(path)
 
     @contextmanager
@@ -104,18 +105,24 @@ class Store:
             c.execute("UPDATE campaigns SET max_videos = ?, payout_per_video_cents = ?, ends_at = ? WHERE id = ?",
                       (max_videos, payout_cents, ends_at, campaign_id))
 
-    def close_campaign(self, campaign_id: str) -> bool:
-        """Declines pending offers, releases commitments, refunds what is left, sets CLOSED. Idempotent."""
+    def close_campaign(self, campaign_id: str) -> str:
+        """Final views checks, then declines pending offers, releases commitments, refunds what is left, sets CLOSED.
+        Returns CLOSED, ALREADY_CLOSED, or BUSY when a video sent in time is still being checked (closes later)."""
+        for hook in self.before_close:
+            hook(campaign_id)
         with self.conn() as c, db.transaction(c):
             r = c.execute("SELECT status, escrow_remaining_cents FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
             if r is None or r["status"] == "CLOSED":
-                return False
+                return "ALREADY_CLOSED"
+            if c.execute("SELECT 1 FROM submissions WHERE campaign_id = ? AND status IN ('PENDING', 'AUDITING')",
+                         (campaign_id,)).fetchone():
+                return "BUSY"
             c.execute("UPDATE offers SET status = 'DECLINED' WHERE campaign_id = ? AND status = 'PENDING'", (campaign_id,))
             c.execute("UPDATE campaigns SET committed_cents = 0, escrow_remaining_cents = 0, status = 'CLOSED' "
                       "WHERE id = ?", (campaign_id,))
             if r["escrow_remaining_cents"] > 0:
                 self._ledger(c, campaign_id, "REFUND", r["escrow_remaining_cents"], clock.iso(clock.now()))
-            return True
+            return "CLOSED"
 
     def close_expired(self) -> None:
         """Events past endsAt close on the next request (no scheduler in the hackathon build)."""
@@ -178,9 +185,18 @@ class Store:
         with self.conn() as c:
             return [self._offer(r) for r in c.execute(sql + " ORDER BY o.created_at DESC", args)]
 
+    def unused_accepted_offer(self, campaign_id: str, influencer_id: str) -> str | None:
+        """An accepted offer of this influencer for this event that no live video uses yet (oldest first)."""
+        with self.conn() as c:
+            r = c.execute("SELECT o.id FROM offers o WHERE o.campaign_id = ? AND o.influencer_id = ? AND o.status = 'ACCEPTED' "
+                          "AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.offer_id = o.id "
+                          "AND s.status NOT IN ('REJECTED', 'NEEDS_REVIEW')) "
+                          "ORDER BY o.created_at LIMIT 1", (campaign_id, influencer_id)).fetchone()
+        return r["id"] if r else None
+
     def offer_in_use(self, offer_id: str) -> bool:
         with self.conn() as c:
-            return c.execute("SELECT 1 FROM submissions WHERE offer_id = ? AND status != 'REJECTED'",
+            return c.execute("SELECT 1 FROM submissions WHERE offer_id = ? AND status NOT IN ('REJECTED', 'NEEDS_REVIEW')",
                              (offer_id,)).fetchone() is not None
 
     # ---- submissions and scorecards
@@ -191,11 +207,12 @@ class Store:
                           submittedAt=r["submitted_at"], status=r["status"], metricsDeadline=r["metrics_deadline"],
                           payoutStatus=r["payout_status"])
 
-    def insert_submission(self, s: Submission) -> None:
+    def insert_submission(self, s: Submission, price_cents: int) -> None:
+        """Raises sqlite3.IntegrityError if another live video already uses the same offer."""
         with self.conn() as c:
-            c.execute("INSERT INTO submissions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            c.execute("INSERT INTO submissions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                       (s.id, s.campaignId, s.influencerId, s.offerId, s.platform, s.videoUrl, s.postUrl, s.caption,
-                       s.model_dump(mode="json")["submittedAt"], s.status, None, None))
+                       s.model_dump(mode="json")["submittedAt"], s.status, None, None, price_cents))
 
     def get_submission(self, submission_id: str) -> Submission | None:
         with self.conn() as c:
@@ -207,9 +224,14 @@ class Store:
             return [self._submission(r) for r in c.execute(
                 "SELECT * FROM submissions WHERE campaign_id = ? ORDER BY submitted_at DESC", (campaign_id,))]
 
-    def set_submission_status(self, submission_id: str, status: str) -> None:
+    def set_submission_status(self, submission_id: str, status: str, only_from: tuple[str, ...] | None = None) -> bool:
+        """Changes the status; with only_from, only if the current status is one of those. Returns whether it changed."""
+        sql, args = "UPDATE submissions SET status = ? WHERE id = ?", [status, submission_id]
+        if only_from:
+            sql += f" AND status IN ({','.join('?' * len(only_from))})"
+            args += list(only_from)
         with self.conn() as c:
-            c.execute("UPDATE submissions SET status = ? WHERE id = ?", (status, submission_id))
+            return c.execute(sql, args).rowcount == 1
 
     def get_scorecard(self, submission_id: str) -> AuditScorecard | None:
         with self.conn() as c:

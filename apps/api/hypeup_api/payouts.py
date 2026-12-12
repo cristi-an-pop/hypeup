@@ -32,17 +32,30 @@ class Payment:
         return self.gross_cents - self.fee_cents
 
 
+def _raise_unless_duplicate(error: sqlite3.IntegrityError) -> None:
+    """Only a second scorecard or payout row for the same submission means "already done"; any other constraint
+    failure is a real bug and must surface (the audit then marks the submission NEEDS_REVIEW instead of hanging)."""
+    if "UNIQUE constraint failed" not in str(error):
+        raise error
+
+
 def fee_cents(gross_cents: int, fee_pct: Decimal) -> int:
     return int((Decimal(gross_cents) * fee_pct / 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 def _pay(c: sqlite3.Connection, settings: Settings, sub: sqlite3.Row, camp: sqlite3.Row) -> Payment:
     """Moves the money for one VERIFIED submission, or says why it can't. Runs inside the caller's transaction."""
-    if sub["offer_id"]:
-        offer = c.execute("SELECT offered_cents, status FROM offers WHERE id = ?", (sub["offer_id"],)).fetchone()
-        price, from_offer = offer["offered_cents"], True
+    from_offer = bool(sub["offer_id"])
+    if sub["price_cents"] is not None:  # fixed when the video was sent; later price changes are for future videos
+        price = sub["price_cents"]
+    elif from_offer:
+        price = c.execute("SELECT offered_cents FROM offers WHERE id = ?", (sub["offer_id"],)).fetchone()["offered_cents"]
     else:
-        price, from_offer = camp["payout_per_video_cents"], False
+        price = camp["payout_per_video_cents"]
+    if from_offer and c.execute(
+            "SELECT 1 FROM ledger_entries l JOIN submissions s ON s.id = l.submission_id "
+            "WHERE l.type = 'RELEASE' AND s.offer_id = ? AND s.id != ?", (sub["offer_id"], sub["id"])).fetchone():
+        return Payment("LIMIT_REACHED")  # this offer was already paid once; its money is already spent
 
     paid_by_influencer = c.execute(
         "SELECT COUNT(*) FROM ledger_entries WHERE type = 'RELEASE' AND campaign_id = ? AND influencer_id = ?",
@@ -110,8 +123,8 @@ def settle(store: Store, settings: Settings, card: AuditScorecard) -> Submission
             c.execute("INSERT INTO scorecards VALUES (?, ?)", (sub["id"], card.model_dump_json()))
             c.execute("UPDATE submissions SET status = ?, metrics_deadline = ?, payout_status = ? WHERE id = ?",
                       (card.status, deadline, payment.status, sub["id"]))
-    except sqlite3.IntegrityError:
-        pass  # a concurrent call already settled it; the stored result wins
+    except sqlite3.IntegrityError as error:
+        _raise_unless_duplicate(error)  # a concurrent call already settled it; the stored result wins
     return store.get_submission(card.submissionId)
 
 
@@ -138,8 +151,8 @@ def pay_waiting(store: Store, settings: Settings, campaign_id: str) -> int:
                 card = _with_payment(AuditScorecard.model_validate_json(doc["doc"]), payment)
                 c.execute("UPDATE scorecards SET doc = ? WHERE submission_id = ?", (card.model_dump_json(), submission_id))
                 paid += payment.status == "PAID"
-        except sqlite3.IntegrityError:
-            continue  # already paid by a concurrent call
+        except sqlite3.IntegrityError as error:
+            _raise_unless_duplicate(error)  # already paid by a concurrent call
     return paid
 
 
@@ -152,6 +165,8 @@ def recheck(store: Store, settings: Settings, submission_id: str, final: bool = 
     if sub is None or sub.status != "AWAITING_METRICS":
         return sub
     metrics = fetch(store, settings, sub.postUrl)
+    if metrics is None and not (final or clock.now() >= sub.metricsDeadline):
+        return sub  # numbers unavailable right now: keep waiting and try again later, don't fail the video
     try:
         with store.conn() as c, db.transaction(c):
             row = c.execute("SELECT * FROM submissions WHERE id = ? AND status = 'AWAITING_METRICS'", (submission_id,)).fetchone()
@@ -176,8 +191,8 @@ def recheck(store: Store, settings: Settings, submission_id: str, final: bool = 
             c.execute("UPDATE submissions SET status = ?, payout_status = ?, metrics_deadline = ? WHERE id = ?",
                       (status, payment.status, row["metrics_deadline"] if status == "AWAITING_METRICS" else None,
                        submission_id))
-    except sqlite3.IntegrityError:
-        pass  # paid by a concurrent call
+    except sqlite3.IntegrityError as error:
+        _raise_unless_duplicate(error)  # paid by a concurrent call
     return store.get_submission(submission_id)
 
 
@@ -188,3 +203,43 @@ def expire_waiting(store: Store, settings: Settings) -> None:
                                           "AND metrics_deadline <= ?", (clock.iso(clock.now()),))]
     for submission_id in due:
         recheck(store, settings, submission_id, final=True)
+
+
+def final_checks(store: Store, settings: Settings, campaign_id: str) -> None:
+    """Right before an event closes: last views check for its waiting videos, so they are paid or rejected now."""
+    with store.conn() as c:
+        waiting = [r["id"] for r in c.execute(
+            "SELECT id FROM submissions WHERE campaign_id = ? AND status = 'AWAITING_METRICS'", (campaign_id,))]
+    for submission_id in waiting:
+        recheck(store, settings, submission_id, final=True)
+
+
+def review(store: Store, settings: Settings, submission_id: str, approve: bool) -> Submission:
+    """A person decides a NEEDS_REVIEW submission: the checks that could not run become PASSED (approve, then the
+    payout runs) or FAILED (reject). Raises sqlite3.IntegrityError if approving would reuse an offer already in use."""
+    verdict = "PASSED" if approve else "FAILED"
+    note = f"{'Approved' if approve else 'Rejected'} by the brand after manual review"
+    with store.conn() as c, db.transaction(c):
+        row = c.execute("SELECT * FROM submissions WHERE id = ? AND status = 'NEEDS_REVIEW'", (submission_id,)).fetchone()
+        if row is None:
+            return store.get_submission(submission_id)
+        camp = c.execute("SELECT * FROM campaigns WHERE id = ?", (row["campaign_id"],)).fetchone()
+        doc = c.execute("SELECT doc FROM scorecards WHERE submission_id = ?", (submission_id,)).fetchone()
+        if doc is None:
+            c.execute("UPDATE submissions SET status = ? WHERE id = ?", ("VERIFIED" if approve else "REJECTED",
+                                                                       submission_id))
+            status, card = ("VERIFIED" if approve else "REJECTED"), None
+        else:
+            card = AuditScorecard.model_validate_json(doc["doc"])
+            checks = [c2.model_copy(update={"result": verdict, "evidence": f"{note} ({c2.evidence})"})
+                      if c2.result in ("ERROR", "WAITING") else c2 for c2 in card.ruleChecks]
+            status = decide_status([c2.result for c2 in checks])
+            card = AuditScorecard.model_validate({**card.model_dump(), "ruleChecks": [x.model_dump() for x in checks],
+                                                  "status": status})
+        c.execute("UPDATE submissions SET status = ?, metrics_deadline = NULL WHERE id = ?", (status, submission_id))
+        payment = _pay(c, settings, row, camp) if status == "VERIFIED" else Payment()
+        c.execute("UPDATE submissions SET payout_status = ? WHERE id = ?", (payment.status, submission_id))
+        if card is not None:
+            c.execute("UPDATE scorecards SET doc = ? WHERE submission_id = ?",
+                      (_with_payment(card, payment).model_dump_json(), submission_id))
+    return store.get_submission(submission_id)

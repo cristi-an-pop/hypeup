@@ -48,5 +48,11 @@ class Settings:
     metrics_recheck_interval_hours: int = field(default_factory=lambda: int(env("METRICS_RECHECK_INTERVAL_HOURS", "24")))
     # Signs demo login tokens. The default is fine for a local demo; set API_TOKEN_SECRET anywhere shared.
     token_secret: str = field(default_factory=lambda: env("API_TOKEN_SECRET", "hypeup-local-demo-only"))
-    cors_origins: list[str] = field(default_factory=lambda: env(
-        "API_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(","))
+    cors_origins: list[str] = field(default_factory=lambda: [o.strip() for o in env(
+        "API_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",") if o.strip()])
+
+    def __post_init__(self) -> None:
+        if not Decimal(0) <= self.platform_fee_pct <= Decimal(100):
+            raise ValueError("PLATFORM_FEE_PCT must be between 0 and 100")
+        if self.worker_mode not in ("worker", "mock"):
+            raise ValueError("WORKER_MODE must be 'worker' or 'mock'")

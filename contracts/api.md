@@ -10,7 +10,7 @@
 - Auth: `Authorization: Bearer <token>` from `POST /auth/login`. Routes marked BRAND or INFLUENCER return `403` for the other role, and `403` when the caller does not own the resource (for example another brand's event).
 - Errors: `{"error": {"code": "BUDGET_EXHAUSTED", "message": "..."}}` with `400` invalid input, `401` no token, `403` wrong role or owner, `404` not found, `409` conflict (state does not allow it), `422` schema validation.
 - `BUDGET_EXHAUSTED` (`409`) carries `{ "freeEur": number, "neededEur": number }` in `error.details`, so the web app can show "€X left, this needs €Y: top up the budget or lower the price" with a **Top up** button.
-- [2026-12-12 13:43] [@david] Error codes used by the api: `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `VALIDATION_ERROR`, `UNKNOWN_USER`, `EVENT_CLOSED`, `BUDGET_EXHAUSTED`, `OFFER_NOT_ACCEPTED`, `OFFER_USED`, `UNSUPPORTED_FILE`, `FILE_TOO_LARGE`, `EMPTY_FILE`, `OFFER_PENDING`, `OFFER_ANSWERED`, `LIMIT_REACHED`, `UNREADABLE_VIDEO`, `WORKER_UNAVAILABLE`, `NOT_WAITING`. Uploads: videos `.mp4` up to 100 MB, logos png/jpg/webp up to 5 MB. Responses leave out fields that are null.
+- [2026-12-12 13:43] [@david] Error codes used by the api: `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `VALIDATION_ERROR`, `UNKNOWN_USER`, `EVENT_CLOSED`, `BUDGET_EXHAUSTED`, `OFFER_NOT_ACCEPTED`, `OFFER_USED`, `UNSUPPORTED_FILE`, `FILE_TOO_LARGE`, `EMPTY_FILE`, `OFFER_PENDING`, `OFFER_ANSWERED`, `LIMIT_REACHED`, `UNREADABLE_VIDEO`, `WORKER_UNAVAILABLE`, `NOT_WAITING`, `NOT_IN_REVIEW`, `AUDIT_IN_PROGRESS`, `INTERNAL`. Uploads: videos `.mp4` up to 100 MB, logos png/jpg/webp up to 5 MB. Responses leave out fields that are null.
 - Uploaded files are served at `GET /media/...` and referenced by URL in responses (`logoUrl`, `videoUrl`, `clipUrl`).
 - Mock modes: `NEXT_PUBLIC_USE_MOCK=true` makes the web app read fixtures instead of the api; `MOCK_AI=true` makes the ai-worker return deterministic results.
 
@@ -62,6 +62,7 @@
 | `GET /submissions/{id}` | owner influencer or event's brand | — | `Submission` | Web polls every 2 s until it leaves `PENDING`/`AUDITING`. |
 | `POST /submissions/{id}/recheck-metrics` | event's BRAND or the api's daily job | — | `Submission` | Only while `AWAITING_METRICS`: scrapes the post again (see below). For the demo, a **Re-check views** button with cached numbers. |
 | `GET /submissions/{id}/scorecard` | same | — | `AuditScorecard` | `404` until the audit finishes. |
+| `POST /submissions/{id}/review` | event's BRAND | `{ approve: boolean }` | `Submission` | Only `NEEDS_REVIEW`: checks that could not run become `PASSED` (then the payout runs) or `FAILED`. `409 NOT_IN_REVIEW` otherwise. |
 | `GET /campaigns/{id}/submissions` | BRAND owner | — | `Submission[]` | |
 
 On a finished audit the api, in one database transaction:
@@ -113,3 +114,5 @@ On a finished audit the api, in one database transaction:
 - At `endsAt`, submissions still `AWAITING_BUDGET` stay unpaid; the brand is warned before the end date.
 
 > [2026-12-12 13:59] [@david] `/audit` also takes `influencerHandle` and `sponsorLogoPath` (the event logo, as a reference image), as the worker already accepts. The api decides rule 1.1 (`metrics_views`) itself from the numbers it read, and recomputes the status, so a video with an unreadable post is never paid by mistake.
+
+> [2026-12-12 14:45] [@david] Bug review: a video keeps the price it was sent at (offer price or the event's price then); one live video per offer; closing runs the final views check first and waits (`409 AUDIT_IN_PROGRESS`) while a video is being checked; an earlier `endsAt` moves views deadlines with it; edits are checked against free money; declines, edits and limit releases pay videos waiting for budget; top-up without `addVideos` adds the slots the amount pays for; if the worker fails in `WORKER_MODE=worker`, checks that need the video are `ERROR` → `NEEDS_REVIEW` (new review route) instead of being paid on the caption alone.

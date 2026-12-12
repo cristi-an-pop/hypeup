@@ -4,12 +4,12 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from contracts.schemas import BlindOffer, User
 
-from . import clock, db
+from . import clock, db, payouts
 from .auth import brand_user, current_user, get_store, influencer_user
 from .errors import ApiError, forbidden, not_found
 from .events import owned_campaign
@@ -96,5 +96,8 @@ def accept_offer(offer_id: str, user: User = Depends(influencer_user), store: St
 
 
 @router.post("/offers/{offer_id}/decline", response_model=BlindOffer)
-def decline_offer(offer_id: str, user: User = Depends(influencer_user), store: Store = Depends(get_store)) -> BlindOffer:
-    return _answer(offer_id, user, store, accept=False)
+def decline_offer(offer_id: str, request: Request, user: User = Depends(influencer_user),
+                  store: Store = Depends(get_store)) -> BlindOffer:
+    offer = _answer(offer_id, user, store, accept=False)
+    payouts.pay_waiting(store, request.app.state.settings, offer.campaignId)  # the freed money can pay waiting videos
+    return offer

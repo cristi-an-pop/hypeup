@@ -4,6 +4,7 @@ No test reaches the network: WORKER_MODE is "mock", and worker-mode tests replac
 """
 import json
 import sqlite3
+import struct
 from datetime import timedelta
 from decimal import Decimal
 
@@ -20,7 +21,18 @@ from hypeup_api.payouts import settle
 EVENT = "cmp_sunwave_volt"
 GOOD_CAPTION = "Energie toată noaptea la Sunwave cu VOLT! #VOLT #Sunwave #ad"
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
-MP4 = b"\x00\x00\x00\x18ftypmp42" + b"0" * 256
+
+
+def mp4(seconds: float) -> bytes:
+    """Smallest MP4 the api's duration reader accepts: ftyp + moov/mvhd (version 0, timescale 1000)."""
+    ftyp = struct.pack(">I4s4sI4s", 20, b"ftyp", b"isom", 0, b"isom")
+    mvhd_body = bytes(4) + struct.pack(">IIII", 0, 0, 1000, int(seconds * 1000)) + bytes(80)
+    mvhd = struct.pack(">I4s", 8 + len(mvhd_body), b"mvhd") + mvhd_body
+    moov = struct.pack(">I4s", 8 + len(mvhd), b"moov") + mvhd
+    return ftyp + moov
+
+
+MP4 = mp4(24)
 
 
 def make(tmp_path, **overrides):
@@ -98,7 +110,7 @@ def test_other_brand_cannot_see_ledger(client):
 def test_edit_that_needs_more_money_is_refused(client):
     response = client.patch(f"/campaigns/{EVENT}", headers=auth(client, "usr_brand_volt"), json={"payoutPerVideoEur": 150})
     assert response.status_code == 409
-    assert response.json()["error"] == {"code": "BUDGET_EXHAUSTED", "message": "Not enough money held for this change: top up first",
+    assert response.json()["error"] == {"code": "BUDGET_EXHAUSTED", "message": "Not enough free money for this change: top up first",
                                         "details": {"freeEur": 300.0, "neededEur": 450.0}}
     ok = client.patch(f"/campaigns/{EVENT}", headers=auth(client, "usr_brand_volt"), json={"maxVideos": 2})
     assert ok.status_code == 200 and ok.json()["maxVideos"] == 2
@@ -215,13 +227,20 @@ def test_wrong_file_type_and_privacy(client):
 
 
 # ---- worker mode, with a fake worker (no network)
-def test_unreachable_worker_falls_back_to_offline_check(tmp_path, monkeypatch):
+def test_unreachable_worker_sends_the_video_to_review_not_payment(tmp_path, monkeypatch):
     def refuse(*args, **kwargs):
         raise httpx.ConnectError("worker down")
     monkeypatch.setattr(audit.httpx, "post", refuse)
     client, _ = make(tmp_path, worker_mode="worker")
     sub_id = submit(client, "usr_inf_andrei").json()["id"]
-    assert client.get(f"/submissions/{sub_id}", headers=auth(client, "usr_inf_andrei")).json()["status"] == "VERIFIED"
+    assert client.get(f"/submissions/{sub_id}", headers=auth(client, "usr_inf_andrei")).json()["status"] == "NEEDS_REVIEW"
+    card = client.get(f"/submissions/{sub_id}/scorecard", headers=auth(client, "usr_brand_volt")).json()
+    results = {c["ruleKey"]: c["result"] for c in card["ruleChecks"]}
+    assert results["logo_visibility"] == "ERROR" and results["hashtags"] == "PASSED"  # caption rules still checked
+    assert ledger(client) == [("LOCK", 300.0)]
+    approved = client.post(f"/submissions/{sub_id}/review", headers=auth(client, "usr_brand_volt"), json={"approve": True})
+    assert approved.json()["status"] == "VERIFIED" and approved.json()["payoutStatus"] == "PAID"
+    assert ledger(client) == [("LOCK", 300.0), ("RELEASE", 90.0), ("FEE", 10.0)]
 
 
 def test_worker_result_is_used(tmp_path, monkeypatch):

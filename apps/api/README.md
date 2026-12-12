@@ -4,6 +4,7 @@
 > [2026-12-12 13:43] [@david] Milestone M1: create, edit and close events; video submissions with the audit; payout transaction; ledger routes. 27 tests.
 > [2026-12-12 13:49] [@david] Milestone M2: offers with the budget check, top-up that pays waiting videos, tag and influencer suggestions, footage and clips, `scripts/dev.sh`. `AUDIT_MODE` renamed `WORKER_MODE` (covers every worker call). 39 tests.
 > [2026-12-12 13:54] [@david] Milestone M3: views re-check from cached post numbers, final check at the deadline, engagement floor. 46 tests.
+> [2026-12-12 14:38] [@david] Bug review fixes: non-video uploads refused, audits resume after a restart, top-up adds video slots, forgotten offers attached, whole-word caption checks, JSON 500s, SQLite WAL. 61 tests. Integration guide: `apps/api/SKILLS.md`.
 
 ## Run
 
@@ -46,7 +47,7 @@ The database is `hypeup.db` at the repo root (`DATABASE_URL`); it is created and
 | `GET /submissions/{id}`, `GET /submissions/{id}/scorecard` | The influencer who sent it and the event's brand. Scorecard is `404` until the audit finishes |
 | `GET /influencers/me/ledger` | The influencer's `RELEASE` rows (wallet history) |
 | `POST /offers`, `GET /offers` (`?campaignId=`), `POST /offers/{id}/accept`, `/decline` | Sending sets the price aside (`committedEur`); `409 BUDGET_EXHAUSTED` with `freeEur`/`neededEur` if it doesn't fit, `OFFER_PENDING` if one is waiting, `LIMIT_REACHED` if the influencer is already paid the maximum. Declining frees the money |
-| `POST /campaigns/{id}/top-up` | `{amountEur, addVideos?}`: another `LOCK`, then pays `AWAITING_BUDGET` videos oldest first |
+| `POST /campaigns/{id}/top-up` | `{amountEur, addVideos?}`: another `LOCK`; without `addVideos` it adds as many videos as the amount pays for; then pays `AWAITING_BUDGET` videos oldest first |
 | `POST /suggestions/tags` | Worker `/suggest-tags`; offline: keyword match on the predefined tags (English and Romanian words) |
 | `GET /campaigns/{id}/suggested-influencers` | Shared tags (60%), a city named in the event text (15%), engagement (25%), with reasons |
 | `POST /campaigns/{id}/footage` (multipart `video`) | Duration from ffprobe, or from the MP4 header if FFmpeg is missing |
@@ -55,7 +56,7 @@ The database is `hypeup.db` at the repo root (`DATABASE_URL`); it is created and
 
 **Run everything.** `scripts/dev.sh` starts the api, plus the worker and the web app once they have `services/ai-worker/run.sh` and `apps/web/package.json`; `scripts/dev.sh --reset` restores the demo start state first. It unzips the rehearsal media into `uploads/demo/` the first time.
 
-**Audit.** With `WORKER_MODE=worker` (default) the api sends `{submission, rules, videoPath}` to `AI_WORKER_URL/audit`. If the worker is down, slow (`AUDIT_TIMEOUT_SEC`, default 180) or answers with an invalid scorecard, it uses the **offline check** instead, so the demo never stalls. `WORKER_MODE=mock` never calls the worker. The offline check reads only the caption: missing hashtags, no `#ad`/partnership disclosure or a banned competitor fail; the rest is marked "offline check" in the evidence. It calls no external service.
+**Audit.** With `WORKER_MODE=worker` (default) the api sends `{submission, rules, videoPath, influencerHandle, metrics?, sponsorLogoPath?}` to `AI_WORKER_URL/audit`. If the worker is down, slow (`AUDIT_TIMEOUT_SEC`, default 180) or answers with an invalid scorecard, the api checks the caption itself and marks the checks that need the video `ERROR`: the video goes to `NEEDS_REVIEW` (decided with `POST /submissions/{id}/review`) and nothing is paid. `WORKER_MODE=mock` never calls the worker and lets the offline check approve videos (development and offline demos). The offline check reads only the caption: missing hashtags, no `#ad`/partnership disclosure or a banned competitor fail; the rest is marked "offline check" in the evidence. It calls no external service.
 
 **Views (rule 1.1).** If the video has a public `postUrl`, the api reads the post's numbers before the audit and sends them to the worker as `metrics`. Below `minViews` the rule is `WAITING` and the submission `AWAITING_METRICS` until `min(submittedAt + METRICS_RECHECK_MAX_DAYS, endsAt)`; any request after that deadline runs a final check (no scheduler). Below `minEngagementRatio` the rule fails as possible bought views. Numbers come only from `contracts/fixtures/post-metrics.json` (`METRICS_SOURCE=cache`): each read returns the next snapshot, so views grow during the demo. Demo posts: `https://www.tiktok.com/@andrei.vibes/video/7400000000000000001` (1,200 → 6,400 views, passes on the first re-check), `https://www.instagram.com/reel/SUNWAVE01/` (likes hidden), `https://www.tiktok.com/@maria.eats/video/7400000000000000003` (stays below, rejected at the deadline). An unknown post gives `ERROR` → `NEEDS_REVIEW`. Scraping real posts (Apify) is not built: it needs a paid key and the team's approval.
 

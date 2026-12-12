@@ -9,7 +9,7 @@ from contracts.schemas import AuditScorecard
 
 from hypeup_api import audit, clock
 
-from .test_m1 import EVENT, auth, ledger, make, submit
+from .test_m1 import EVENT, MP4, auth, ledger, make, submit
 
 TIKTOK_POST = "https://www.tiktok.com/@andrei.vibes/video/7400000000000000001"  # 1,200 -> 6,400 -> 12,800 views
 INSTAGRAM_POST = "https://www.instagram.com/reel/SUNWAVE01/"                   # likes hidden; 800 -> 7,000 views
@@ -20,7 +20,7 @@ CAPTION = "Energie toată noaptea la Sunwave cu VOLT! #VOLT #Sunwave #ad"
 def post(client, user, url, platform="TIKTOK"):
     data = {"campaignId": EVENT, "platform": platform, "caption": CAPTION, "postUrl": url}
     response = client.post("/submissions", headers=auth(client, user), data={"data": json.dumps(data)},
-                           files={"video": ("clip.mp4", b"\x00" * 64, "video/mp4")})
+                           files={"video": ("clip.mp4", MP4, "video/mp4")})
     assert response.status_code == 201, response.text
     return response.json()["id"]
 

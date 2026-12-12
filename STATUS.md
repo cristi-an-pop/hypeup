@@ -18,7 +18,7 @@
 | Git User | Lane | Branch | Task | Updated |
 | :--- | :--- | :--- | :--- | :--- |
 | @Cristian Andrei Pop | SWE 3 — AI Auditor & Clip Studio | `main` | [2026-12-12 14:29] [@Cristian Andrei Pop] Integration testing with `apps/api` (`8000`) & `apps/web` (`3000`) + testing 1 spoken Romanian clip (`TRANSCRIPT_TARGETED` path) + optional C7 (plus David's note on FFmpeg-missing guard in mock `_extract_frame` & `services/ai-worker/run.sh`) | 2026-12-12 14:29 |
-| @david | SWE 2 — Backend API | `main` | [2026-12-12 13:59] [@david] M0–M3 done; checked against Cristian's worker: api now sends handle + logo to `/audit` and decides the views rule itself; 47 api tests pass. Next: support web integration | 2026-12-12 13:59 |
+| @david | SWE 2 — Backend API | `main` | [2026-12-12 14:45] [@david] Full bug review done: 16 issues fixed (money, closing, offers, uploads, restarts), 70 api tests; integration guide `apps/api/SKILLS.md`; checked end to end with Cristian's new clip pipeline (real 9:16 clips) in mock mode. Worker failure now → NEEDS_REVIEW + review route | 2026-12-12 14:45 |
 
 ## Blocked / Needs Sync
 | Git User | Blocker | Needs From | Updated |

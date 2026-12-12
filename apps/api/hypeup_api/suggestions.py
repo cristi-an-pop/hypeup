@@ -18,7 +18,7 @@ router = APIRouter()
 
 # Offline keyword fallback: words that point to each predefined tag (English and Romanian).
 KEYWORDS: dict[str, list[str]] = {
-    "music": ["music", "muzic", "dj", "band", "trupa", "artist", "song", "melod"],
+    "music": ["music", "muzic", "dj", "djs", "band", "trupa", "artist", "song", "melod"],
     "festival": ["festival", "fest", "open air"],
     "nightlife": ["night", "noapte", "club", "party", "petrecere", "rave"],
     "concerts": ["concert", "live show", "gig", "stage", "scena"],
@@ -28,9 +28,9 @@ KEYWORDS: dict[str, list[str]] = {
     "fitness": ["fitness", "gym", "workout", "sala", "antrenament"],
     "sports": ["sport", "football", "fotbal", "run", "alerg", "match", "meci"],
     "food": ["food", "mancare", "mâncare", "restaurant", "coffee", "cafea", "drink", "bautur", "băutur"],
-    "travel": ["travel", "calator", "călător", "trip", "beach", "plaja", "plajă", "mare"],
-    "tech": ["tech", "app", "gadget", "ai ", "software", "hackathon"],
-    "gaming": ["gaming", "game", "esport", "joc"],
+    "travel": ["travel", "calator", "călător", "trip", "beach", "plaja", "plajă", "seaside", "litoral"],
+    "tech": ["tech", "app", "apps", "gadget", "ai", "software", "hackathon"],
+    "gaming": ["gaming", "game", "games", "esport", "joc", "jocuri"],
     "comedy": ["comedy", "funny", "umor", "stand-up", "meme"],
     "students": ["student", "campus", "universit", "facult"],
     "family": ["family", "familie", "kids", "copii"],
@@ -48,9 +48,15 @@ class TagSuggestions(BaseModel):
     tags: List[Tag]
 
 
+def _pattern(word: str) -> str:
+    # Short words must match whole ("app" is not "happy"); longer ones match at a word start ("festival" in "festivals").
+    word = re.escape(word)
+    return rf"(?<!\w){word}(?!\w)" if len(word) <= 4 else rf"(?<!\w){word}"
+
+
 def keyword_tags(text: str, limit: int = 5) -> list[str]:
-    low = f" {text.lower()} "
-    hits = {tag: sum(low.count(word) for word in words) for tag, words in KEYWORDS.items()}
+    low = text.lower()
+    hits = {tag: sum(len(re.findall(_pattern(word), low)) for word in words) for tag, words in KEYWORDS.items()}
     return [tag for tag, n in sorted(hits.items(), key=lambda kv: -kv[1]) if n > 0][:limit]
 
 

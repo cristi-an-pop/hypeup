@@ -1,12 +1,16 @@
 """Error shape from contracts/api.md: {"error": {"code", "message", "details"?}}."""
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+
+log = logging.getLogger("hypeup.api")
 
 
 class ApiError(Exception):
@@ -33,6 +37,11 @@ def install(app: FastAPI) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def _http_error(_: Request, exc: StarletteHTTPException):
         return JSONResponse(_body(_CODES.get(exc.status_code, "ERROR"), str(exc.detail)), status_code=exc.status_code)
+
+    @app.exception_handler(Exception)
+    async def _unexpected(_: Request, exc: Exception):
+        log.error("unhandled error", exc_info=exc)
+        return JSONResponse(_body("INTERNAL", "Something went wrong on the server"), status_code=500)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError):

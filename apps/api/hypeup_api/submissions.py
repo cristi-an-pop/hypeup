@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, UploadFile
@@ -9,7 +10,7 @@ from pydantic import AnyHttpUrl, BaseModel, Field, ValidationError
 
 from contracts.schemas import AuditScorecard, SocialPlatform, Submission, User
 
-from . import clock, payouts, uploads
+from . import clock, db, media, payouts, uploads
 from .audit import run_audit
 from .auth import brand_user, current_user, get_store, influencer_user
 from .errors import ApiError, forbidden, not_found
@@ -65,14 +66,23 @@ def submit_video(request: Request, background: BackgroundTasks, video: UploadFil
             raise ApiError(409, "OFFER_NOT_ACCEPTED", "This is not your accepted offer for this event")
         if store.offer_in_use(body.offerId):
             raise ApiError(409, "OFFER_USED", "A video was already sent for this offer")
+    offer_id = body.offerId or store.unused_accepted_offer(campaign.id, profile.id)  # forgot to pick it: attach it
 
     submission_id = new_id("sub")
     path, url = uploads.save(video, request.app.state.settings.uploads_dir, "submissions", submission_id,
                              uploads.VIDEO_TYPES, uploads.MAX_VIDEO_BYTES)
-    sub = Submission(id=submission_id, campaignId=campaign.id, influencerId=profile.id, offerId=body.offerId,
+    if not media.duration_sec(path):  # not a playable MP4: never let it reach a payout
+        path.unlink(missing_ok=True)
+        raise ApiError(400, "UNREADABLE_VIDEO", "This file is not a playable .mp4 video")
+    sub = Submission(id=submission_id, campaignId=campaign.id, influencerId=profile.id, offerId=offer_id,
                      platform=body.platform, videoUrl=url, postUrl=str(body.postUrl) if body.postUrl else None,
                      caption=body.caption, submittedAt=clock.now(), status="PENDING")
-    store.insert_submission(sub)
+    price = store.get_offer(offer_id).offeredPayoutEur if offer_id else campaign.payoutPerVideoEur
+    try:
+        store.insert_submission(sub, db.cents(price))
+    except sqlite3.IntegrityError:  # a second submit with the same offer raced past the check above
+        path.unlink(missing_ok=True)
+        raise ApiError(409, "OFFER_USED", "A video was already sent for this offer")
     background.add_task(run_audit, store, request.app.state.settings, submission_id, str(path))
     return sub
 
@@ -90,7 +100,28 @@ def recheck_metrics(submission_id: str, request: Request, user: User = Depends(b
     sub = visible_submission(store, submission_id, user)
     if sub.status != "AWAITING_METRICS":
         raise ApiError(409, "NOT_WAITING", f"Only submissions waiting for views can be re-checked (this one is {sub.status})")
-    return payouts.recheck(store, request.app.state.settings, submission_id)
+    result = payouts.recheck(store, request.app.state.settings, submission_id)
+    payouts.pay_waiting(store, request.app.state.settings, result.campaignId)  # e.g. a limit release freed money
+    return store.get_submission(submission_id)
+
+
+class ReviewDecision(BaseModel):
+    approve: bool
+
+
+@router.post("/submissions/{submission_id}/review", response_model=Submission, response_model_exclude_none=True)
+def review_submission(submission_id: str, decision: ReviewDecision, request: Request, user: User = Depends(brand_user),
+                      store: Store = Depends(get_store)) -> Submission:
+    """The event's brand decides a NEEDS_REVIEW video (a check could not run): approve pays it, reject closes it."""
+    sub = visible_submission(store, submission_id, user)
+    if sub.status != "NEEDS_REVIEW":
+        raise ApiError(409, "NOT_IN_REVIEW", f"Only submissions that need review can be decided (this one is {sub.status})")
+    try:
+        result = payouts.review(store, request.app.state.settings, submission_id, decision.approve)
+    except sqlite3.IntegrityError:
+        raise ApiError(409, "OFFER_USED", "Another video already uses this offer; reject this one instead")
+    payouts.pay_waiting(store, request.app.state.settings, result.campaignId)
+    return store.get_submission(submission_id)
 
 
 @router.get("/submissions/{submission_id}/scorecard", response_model=AuditScorecard)
