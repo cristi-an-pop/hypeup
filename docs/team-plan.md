@@ -1,7 +1,7 @@
 # Team plan: from tonight's draft demo to tomorrow's final
 
-> [2026-12-12 13:10] [@david] Per-lane plan. Lanes: web = Dorian, api = David, ai-worker = Cristian. Two deadlines: the **draft demo tonight (20:00–22:00)** and the **final presentation tomorrow**. Includes what Dorian has already built (live capture, live call-to-action clipping, Pillar I research). Each agent reads this, `contracts/` and `DECISIONS.md` before coding.
-> [2026-12-12 13:26] [@david] Dorian closed both pull requests without merging (13:25); the live-clip code and the field guide are only on his fork until the live track starts.
+> [2026-12-12 13:10] [@david] Per-lane plan. Lanes: web = Dorian, api = David, ai-worker = Cristian. Two deadlines: the **draft demo tonight (20:00–22:00)** and the **final presentation tomorrow**. Includes what Dorian has already built on `main` (live capture tests, Pillar I research, rehearsal media). Each agent reads this, `contracts/` and `DECISIONS.md` before coding.
+> [2026-12-12 13:28] [@david] Team decision: only what is on `main` counts. Work on Dorian's fork (the closed pull requests) is ignored; the live step is rebuilt on `scripts/live-capture/`.
 
 Every lane can work alone from the start because each one has a stand-in for the others:
 - **web** runs on fixtures (`NEXT_PUBLIC_USE_MOCK=true`) until the api is up;
@@ -27,7 +27,7 @@ The contracts (`contracts/types.ts`, `contracts/schemas.py`, `contracts/api.md`)
 4. The audit runs live: the scorecard fills in rule by rule (logo boxes on frames, transcript, hashtags, disclosure).
 5. Verified → held amount drops €300 → €200, influencer wallet +€90, `RELEASE €90` and `FEE €10` appear in the transactions table.
 6. **Pillar I:** brand uploads event footage, picks Highlights or Sponsor, gets 3 vertical 9:16 clips with reason tags and an editable hook.
-7. **Optional, live (Dorian's pilot):** a team member goes LIVE on their own TikTok, says "Intră pe linkul din bio pentru hackathonul Hackstage!", and the clip appears in HypeUp seconds later. Tonight only if the web screens are done by 18:00; for the final only if the live test (L3) passed.
+7. **Optional, live:** a team member goes LIVE on their own TikTok. HypeUp records it from the live link (`scripts/live-capture/`) and clips from it appear in the event's Clips tab while the live is still running. Tonight only if the web screens are done by 18:00; for the final only if the live test (L3) passed.
 
 Steps 1–6 must also work with no internet (`MOCK_AI=true`, cached media). Step 7 needs internet and is skipped if anything fails.
 
@@ -37,12 +37,10 @@ Steps 1–6 must also work with no internet (`MOCK_AI=true`, cached media). Step
 | --- | --- | --- | --- |
 | Stage rehearsal media: festival video, 3 highlight clips, hook edit, sponsor crop, made-up "VOLT" logo | `docs/pillar-1/stage-rehearsal.zip` (on `main`) | Ready | Offline fallback for step 6; safe demo brand (we own it) |
 | Pillar I research: concert signals, sponsor crop experiment (centered crop loses the logo) | `docs/pillar-1/` (on `main`) | Ready | Reason tags and the logo-aware 9:16 crop (C4) |
-| Live call-to-action clipping: a creator-controlled second camera/mic → Deepgram Romanian → 7–15 s clip on a local review page; synthetic voice rehearsal without keys; 21 tests pass | Dorian's fork, branch `feat/worker-account-live-pilot` (closed PR #2, **not on `main`**); target folder `services/ai-worker/account_pilot/` | Works on synthetic replay; **not yet tried on a real phone LIVE** | Step 7 |
-| Live field guide: venue live pipeline, Cloudflare vs Mux costs, a 90-minute show budget, reconnect rehearsal (190/190 frames kept) | Dorian's fork, branch `feat/docs-pillar-1-field-guide` (closed PR #1, **not on `main`**) | Research, post-hackathon | Roadmap and cost slides |
 | Live capture tests: TikTok Live captured from its public link (60 s, 720p, with sound); Instagram Live unproven | `scripts/live-capture/` (on `main`) | First result on one live | Feasibility evidence; only on our own or consenting lives |
 | First model measurement on a live clip: Deepgram 1.5 s for 12 s of audio; Gemini 2.6 s, about $0.0006, summary mostly right, **logo box wrong, 0–100 highlight score unusable** | `scripts/live-capture/README.md` | Finding | Ask for `reasonTag` values, not scores; check logos on single frames with the sponsor's logo as reference (C6) |
 
-**TikTok rules.** Recording a public TikTok Live with yt-dlp is not allowed by TikTok's terms. Use it only on our own or consenting lives, and present the creator-controlled second camera (PR #2) as how the product gets live footage. Official live access needs TikTok's approval and is post-hackathon.
+**TikTok rules.** Recording a TikTok Live with yt-dlp is not allowed by TikTok's terms. For the demo we use it only on our own account. In the pitch, official live access (with TikTok's approval) is on the roadmap, not something we claim to have.
 
 ## Timeline
 
@@ -56,7 +54,7 @@ Steps 1–6 must also work with no internet (`MOCK_AI=true`, cached media). Step
 | 19:00–19:45 | Rehearsal | Steps 1–6 twice: once online, once with `MOCK_AI=true` and Wi-Fi off. |
 | **20:00–22:00** | **Draft demo** | Write down every question and piece of feedback from the jury and other teams. |
 | Right after the demo | Triage (20 min, all three) | Feedback sorted into "fix for the final", "say it in the pitch", "roadmap". Each lane picks at most 3 fixes. Agree when to stop for the night. |
-| Tomorrow morning | Build window | Fixes from triage; live track L3–L5; Pro "popular clips" list if time remains. |
+| Tomorrow morning | Build window | Fixes from triage; live track L3–L4; Pro "popular clips" list if time remains. |
 | Final − 3 h | Feature freeze | Record the backup demo video; README complete. |
 | Final − 3 h → − 1 h | Rehearse the pitch 3 times | Online run, offline run, run with step 7 (or without it if L3 failed). Time it. |
 | Final − 30 min | Set up | Laptop charged, `.env` present, services started, demo data reset, backup video open in a tab. |
@@ -90,7 +88,6 @@ Stack: Next.js + Tailwind + shadcn/ui. One api client module with two implementa
 | W7 | Brand: footage upload, Highlights / Sponsor choice, 3 clip cards playing 9:16, reason tag, editable hook (`PATCH /clips/{id}`) | M2 | Plays the returned `clipUrl`s. |
 | W8 | Status badges: `AWAITING_METRICS` with deadline and **Re-check views**, `AWAITING_BUDGET`, `NEEDS_REVIEW` | M3 | Each state has a readable label. |
 | W9 | Polish for the stage: loading states, empty states, big numbers | 19:00 | Rehearsal runs without dead ends. |
-| W10 | "Live" tab linking to the live review page (L4) | tomorrow | Opens next to the event when step 7 is shown. |
 
 Out of scope: real OAuth, timeline editor.
 
@@ -116,7 +113,7 @@ Out of scope: real payments (Stripe test mode only if 20 minutes remain).
 
 ## SWE 3, ai-worker (`services/ai-worker`, port 8001): Cristian
 
-Stack: FastAPI, FFmpeg/ffprobe, Gemini (`GEMINI_MODEL` from `.env`) and Deepgram behind small adapters, so a provider can be swapped. Returns contract types only; never touches the database or money. Dorian's `account_pilot/` will be a separate subfolder once he commits it (L1); its FFmpeg and Deepgram helpers (`media.py`, `speech.py`) can be reused.
+Stack: FastAPI, FFmpeg/ffprobe, Gemini (`GEMINI_MODEL` from `.env`) and Deepgram behind small adapters, so a provider can be swapped. Returns contract types only; never touches the database or money.
 
 | # | Work | Milestone | Done when |
 | --- | --- | --- | --- |
@@ -132,13 +129,14 @@ Out of scope: live ingest in the core product, custom YOLO training, smoothed cr
 
 ## Live track (step 7): Dorian, only after his web tasks
 
+Built on what is on `main`: `scripts/live-capture/test_tiktok_live.py` records a TikTok Live from its link into 10 s segments; `analyze_clip.py` sends one segment to Deepgram and Gemini. The live clips reuse the normal Pillar I route, so no contract change is needed.
+
 | # | Work | When | Done when |
 | --- | --- | --- | --- |
-| L1 | Commit the live-clip code from his fork straight to `main` in `services/ai-worker/account_pilot/` (Cristian agrees; own subfolder) and the field guide into `docs/pillar-1/live/`. No pull request. | before L2 | Both folders on `main`; the 21 tests pass there. |
-| L2 | Install the live pilot on the demo laptop; run the no-key synthetic rehearsal | tonight, after W9 | The review page shows the synthetic clip. |
-| L3 | **Acceptance test on a real phone LIVE** (our own account, second camera/mic): say the line once, then a near miss ("Nu intra pe linkul din bio"), stay live 30 s more | tomorrow morning | The correct clip plays within 20 s of the line ending; the near miss gives no clip. If not, step 7 is dropped from the final. |
-| L4 | Open the live review page next to HypeUp during the pitch (W10). Turning live clips into `EventClip`s in the api is post-hackathon | tomorrow | One click from the event to the live clips. |
-| L5 | Measure what we claim: time from line to playable clip, cost per minute (Deepgram about $0.017 per 2 min) | with L3 | Numbers ready for the slides. |
+| L1 | Install yt-dlp and FFmpeg on the demo laptop; capture 2 minutes of our own TikTok Live with `test_tiktok_live.py` | tonight, after W9 | PASS with video and audio, on a vertical phone live. |
+| L2 | Small loop in `scripts/live-capture/`: join finished segments into 30 s windows and upload each window as footage to the event (`POST /campaigns/{id}/footage`, then `POST /footage/{id}/clips` in Highlights mode) | tonight or tomorrow morning | Clips from the live appear in the event's Clips tab (W7) without any manual step. |
+| L3 | **Acceptance test on our own phone LIVE:** run for 3 minutes, say "Intră pe linkul din bio pentru hackathonul Hackstage!" once | tomorrow morning | A clip containing the line plays in HypeUp while the live is still running. If not, step 7 is dropped from the final. |
+| L4 | Measure what we claim: time from the moment to a playable clip, and cost per live minute (Deepgram + Gemini, from the run's usage) | with L3 | Numbers ready for the slides. |
 
 ## Final presentation
 
@@ -148,8 +146,8 @@ Out of scope: live ingest in the core product, custom YOLO training, smoothed cr
 | Live demo | Demo story 1–6, then 7 if L3 passed. Backup: screen recording. | Dorian drives, Cristian narrates the AI parts | This plan |
 | How it works | Three pillars on one slide; AI checks with evidence; money held until a video passes. | Cristian | Requirements docs |
 | Business model | Subscription + 10% from each paid video, never from unused budget; compared with Influee, Collabstr, Insense. | David | `docs/pillar-3/marketplace-benchmarks.md`, `docs/pillar-2/escrow-and-payouts.md` |
-| Unit costs | Cost per audit, per clip, per live minute, measured where possible. | Cristian, Dorian | Research briefs, L5, `scripts/live-capture/README.md` |
-| Roadmap | Real held funds (Stripe Connect), Instagram/TikTok login for verified metrics, official live access, smoothed crop tracking. | David | Pillar docs, Dorian's live field guide |
+| Unit costs | Cost per audit, per clip, per live minute, measured where possible. | Cristian, Dorian | Research briefs, L4, `scripts/live-capture/README.md` |
+| Roadmap | Real held funds (Stripe Connect), Instagram/TikTok login for verified metrics, official live access, smoothed crop tracking. | David | Pillar docs, `docs/pillar-1/live-and-providers.md` |
 
 Deliverables before the final freeze: slides, a one-page demo script with who clicks what, the backup recording, the README. Check the organizers' submission rules (repo link, video, form) as soon as they are known.
 
