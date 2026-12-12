@@ -243,6 +243,13 @@ class Store:
         return Footage(id=r["id"], campaignId=r["campaign_id"], videoUrl=r["video_url"], durationSec=r["duration_sec"],
                        uploadedAt=r["uploaded_at"]) if r else None
 
+    def campaign_footage(self, campaign_id: str) -> list[Footage]:
+        with self.conn() as c:
+            return [Footage(id=r["id"], campaignId=r["campaign_id"], videoUrl=r["video_url"], durationSec=r["duration_sec"],
+                            uploadedAt=r["uploaded_at"]) for r in
+                    c.execute("SELECT * FROM footage WHERE campaign_id = ? ORDER BY uploaded_at DESC, rowid DESC",
+                              (campaign_id,))]
+
     def replace_clips(self, footage_id: str, mode: str, clips: list[EventClip]) -> None:
         """New clips for one footage and mode replace the previous ones."""
         with self.conn() as c, db.transaction(c):

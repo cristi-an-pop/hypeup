@@ -52,6 +52,13 @@ def upload_footage(campaign_id: str, request: Request, video: UploadFile = File(
     return footage
 
 
+@router.get("/campaigns/{campaign_id}/footage", response_model=list[Footage])
+def list_footage(campaign_id: str, user: User = Depends(brand_user), store: Store = Depends(get_store)) -> list[Footage]:
+    """The event's uploaded recordings, newest first (owner brand only). Clips per recording: GET .../clips, footageId."""
+    owned_campaign(store, campaign_id, user)
+    return store.campaign_footage(campaign_id)
+
+
 def _offline_clips(settings: Settings, footage: Footage, body: ClipRequest) -> list[EventClip]:
     examples = [EventClip.model_validate(c) for c in
                 json.loads((FIXTURES_DIR / "example-clips.json").read_text(encoding="utf-8"))]

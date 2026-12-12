@@ -85,6 +85,7 @@ On a finished audit the api, in one database transaction:
 | Method and path | Role | Body | Returns | Notes |
 | --- | --- | --- | --- | --- |
 | `POST /campaigns/{id}/footage` | BRAND owner | multipart: `video` file | `Footage` | |
+| `GET /campaigns/{id}/footage` | BRAND owner | — | `Footage[]` | The event's recordings, newest first. An event can have several; each is clipped on its own. |
 | `POST /footage/{id}/clips` | BRAND owner | `{ mode: ClipMode, aspectRatio?: AspectRatio, maxClips?: number }` | `EventClip[]` | Calls ai-worker `/clips`. Sponsor mode uses the event's logo. Defaults: `9:16`, 3 clips. |
 | `GET /campaigns/{id}/clips` | any | — | `EventClip[]` | Influencers browse clips to post (Pillar II "suggest clip"). |
 | `PATCH /clips/{id}` | BRAND owner | `{ hookText?, startSec?, endSec? }` | `EventClip` | Re-renders the clip. Length must stay 7–15 s. |
@@ -118,3 +119,5 @@ On a finished audit the api, in one database transaction:
 > [2026-12-12 14:45] [@david] Bug review: a video keeps the price it was sent at (offer price or the event's price then); one live video per offer; closing runs the final views check first and waits (`409 AUDIT_IN_PROGRESS`) while a video is being checked; an earlier `endsAt` moves views deadlines with it; edits are checked against free money; declines, edits and limit releases pay videos waiting for budget; top-up without `addVideos` adds the slots the amount pays for; if the worker fails in `WORKER_MODE=worker`, checks that need the video are `ERROR` → `NEEDS_REVIEW` (new review route) instead of being paid on the caption alone.
 
 > [2026-12-12 15:26] [@david] Offers can pay for several videos (`videoCount`, progress in `videosPaid`; status stays `ACCEPTED`). Uploads for an offer are checked in parallel and the first ones to pass are paid; `409 OFFER_COMPLETED` once all its videos are paid (replaces `OFFER_USED`).
+
+> [2026-12-12 15:28] [@david] Added `GET /campaigns/{id}/footage` (owner brand) to list an event's recordings.
