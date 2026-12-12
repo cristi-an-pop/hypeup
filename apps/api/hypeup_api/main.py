@@ -45,7 +45,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings, app.state.store = settings, store
     install(app)
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"],
-                       allow_headers=["*"])
+                       allow_headers=["*"], expose_headers=["Accept-Ranges", "Content-Range", "Content-Length"])
     app.mount("/media", StaticFiles(directory=settings.uploads_dir), name="media")
 
     @app.get("/health")

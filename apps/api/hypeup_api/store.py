@@ -280,13 +280,19 @@ class Store:
                               (campaign_id,))]
 
     def replace_clips(self, footage_id: str, mode: str, clips: list[EventClip]) -> None:
-        """New clips for one footage and mode replace the previous ones."""
+        """New AI clips for one footage and mode replace previous AI clips while preserving MANUAL clips."""
         with self.conn() as c, db.transaction(c):
             for r in c.execute("SELECT id, doc FROM clips WHERE footage_id = ?", (footage_id,)).fetchall():
-                if json.loads(r["doc"])["mode"] == mode:
+                doc = json.loads(r["doc"])
+                if doc.get("mode") == mode and doc.get("origin", "AI") != "MANUAL":
                     c.execute("DELETE FROM clips WHERE id = ?", (r["id"],))
             c.executemany("INSERT INTO clips VALUES (?, ?, ?, ?)",
                           [(k.id, k.campaignId, k.footageId, k.model_dump_json()) for k in clips])
+
+    def insert_clip(self, clip: EventClip) -> None:
+        with self.conn() as c, db.transaction(c):
+            c.execute("INSERT INTO clips VALUES (?, ?, ?, ?)",
+                      (clip.id, clip.campaignId, clip.footageId, clip.model_dump_json()))
 
     def save_clip(self, clip: EventClip) -> None:
         with self.conn() as c:

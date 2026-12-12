@@ -91,10 +91,13 @@ On a finished audit the api, in one database transaction:
 | --- | --- | --- | --- | --- |
 | `POST /campaigns/{id}/footage` | BRAND owner | multipart: `video` file | `Footage` | |
 | `GET /campaigns/{id}/footage` | BRAND owner | — | `Footage[]` | The event's recordings, newest first. An event can have several; each is clipped on its own. |
-| `POST /footage/{id}/clips` | BRAND owner | `{ mode: ClipMode, aspectRatio?: AspectRatio, maxClips?: number, phrase?: string }` | `EventClip[]` | Calls ai-worker `/clips`. Sponsor mode uses the event's logo. Defaults: `9:16`, 3 clips. `phrase` (≤ 80 chars): the spoken phrase this footage was cut around; saved on each clip as `phrase` so the web can say what it was cut for. |
-| `GET /campaigns/{id}/clips` | any | — | `EventClip[]` | Influencers browse clips to post (Pillar II "suggest clip"). |
-| `PATCH /clips/{id}` | BRAND owner | `{ hookText?, startSec?, endSec? }` | `EventClip` | Re-renders the clip. Length must stay 7–15 s. |
-| `DELETE /clips/{id}` | BRAND owner | — | `204 No Content` | [2026-12-12 20:10] [@dorianpop1512@gmail.com] Removes a clip from the event library. |
+| `POST /footage/{id}/clips` | BRAND owner | `{ mode: ClipMode, aspectRatio?: AspectRatio, maxClips?: number, phrase?: string }` | `EventClip[]` | Calls ai-worker `/clips`. Sponsor mode uses the event's logo. Defaults: `9:16`, 3 clips (`maxClips` `1..6`). `phrase` (≤ 80 chars): the spoken phrase this footage was cut around; saved on each clip as `phrase`. [2026-12-12 23:52] [@Cristian Andrei Pop] Preserves existing `MANUAL` clips on the footage. |
+| `POST /footage/{id}/clips/manual` | BRAND owner | `{ startSec, endSec, title?, aspectRatio?, mode?, hookText?, autoAnalyze? }` | `EventClip` (`201`) | [2026-12-12 23:52] [@Cristian Andrei Pop] Creates a `MANUAL` clip (`visibility: PRIVATE_BRAND`, `3–60 s`) and runs background `/analyze-clip` (or `/render-clip` if `autoAnalyze=false`). |
+| `POST /clips/{id}/analyze` | BRAND owner | `{ snapToSentences?, reframeOverride? }` | `EventClip` (`202`) | [2026-12-12 23:52] [@Cristian Andrei Pop] Sets `status: ANALYZING` and re-runs ai-worker `/analyze-clip` in background (`FAILED` keeps existing `clipUrl`). |
+| `GET /campaigns/{id}/clips` | BRAND owner / INFLUENCER | — | `EventClip[]` | [2026-12-12 23:52] [@Cristian Andrei Pop] Owner `BRAND` sees all clips (including `PRIVATE_BRAND` and `ANALYZING`/`FAILED`); `INFLUENCER` sees only `SHARED_WITH_CREATORS` + `READY`; other brands get `403`. |
+| `PATCH /clips/{id}` | BRAND owner | `{ title?, reason?, hookText?, startSec?, endSec?, aspectRatio?, reframe?, reanalyze? }` | `EventClip` | [2026-12-12 23:52] [@Cristian Andrei Pop] Length `3–60 s`. Routes metadata-only to instant DB save, `hookText`/aspect/`reanalyze=false` to `/render-clip`, and trim shifts (`reanalyze!=false`) to background `/analyze-clip`. |
+| `PATCH /clips/{id}/visibility` | BRAND owner | `{ visibility: ClipVisibility }` | `EventClip` | [2026-12-12 23:52] [@Cristian Andrei Pop] Toggles `PRIVATE_BRAND` vs `SHARED_WITH_CREATORS`. |
+| `DELETE /clips/{id}` | BRAND owner | — | `204 No Content` | [2026-12-12 20:10] [@dorianpop1512@gmail.com] Removes a clip from the event library. [2026-12-12 23:52] [@Cristian Andrei Pop] Also deletes `{clip_id}` render/clean/meta files under `uploads/clips/`. |
 
 ### Popular clips check (Pillar II, Pro)
 
@@ -108,8 +111,9 @@ On a finished audit the api, in one database transaction:
 | --- | --- | --- | --- |
 | `GET /health` | — | `{ "ok": true, "mockAi": boolean }` | |
 | `POST /audit` | `{ submission: Submission, rules: CampaignRules, videoPath: string, metrics?: PostMetrics, influencerHandle?: string, sponsorLogoPath?: string }` | `AuditScorecard` with payout fields 0 | The api fills payout fields after the ledger step. `MOCK_AI=true` returns `mock-audit.json`-shaped results. |
-| `POST /clips` | `{ footage: Footage, footagePath: string, mode: ClipMode, aspectRatio: AspectRatio, maxClips: number, sponsorLogoPath?: string, brandName?: string }` | `EventClip[]` | Renders clips to disk and returns their paths as `clipUrl`. |
-| `POST /render-clip` | `{ clip: EventClip, footagePath: string }` | `EventClip` | Re-renders after a hook or trim edit. |
+| `POST /clips` | `{ footage: Footage, footagePath: string, mode: ClipMode, aspectRatio: AspectRatio, maxClips: number, sponsorLogoPath?: string, brandName?: string }` | `EventClip[]` | Renders clips to disk and returns their paths as `clipUrl` (plus `trackedBoxes`, `reframeGeometry`, `transcriptWords`, `transcriptSnippet`). |
+| `POST /analyze-clip` | `{ clip: EventClip, footagePath: string, targetBrandName?, sponsorLogoPath?, bannedCompetitors, requiredSpokenPhrase?, reframeOverride?, snapToSentences? }` | `EventClip` | [2026-12-12 23:52] [@Cristian Andrei Pop] Analyzes and reframes a single manual or trimmed `[startSec, endSec]` window (`3–60 s`). |
+| `POST /render-clip` | `{ clip: EventClip, footagePath: string }` | `EventClip` | Re-renders after a hook, aspect, or trim edit. |
 | `POST /suggest-tags` | `{ title, description, targetAudience? }` | `{ "tags": Tag[] }` | Only values from `TAGS`. |
 
 `videoPath`, `footagePath` and `sponsorLogoPath` are paths on the shared local disk (`uploads/`), since both services run on the same machine for the demo.
@@ -133,5 +137,7 @@ On a finished audit the api, in one database transaction:
 > [2026-12-12 16:16] [@dorianpop1512@gmail.com] `EventClip` has an optional `reason`: one sentence telling the user why the moment was picked. `POST /footage/{id}/clips` may return `[]` when nothing stands out.
 
 > [2026-12-12 16:41] [@david] Added `DELETE /campaigns/{id}` (owner brand; only events without videos or accepted offers).
+
+> [2026-12-12 23:52] [@Cristian Andrei Pop] Wired lean Clip Studio routes in `apps/api`: `POST /footage/{id}/clips/manual` (`201`, `PRIVATE_BRAND`, background `/analyze-clip`), `POST /clips/{id}/analyze` (`202`), `PATCH /clips/{id}/visibility`, smart routing on `PATCH /clips/{id}` (`title`/`reason` -> instant save, `hookText`/`aspectRatio`/`reanalyze=false` -> `/render-clip`, trim -> background `/analyze-clip`), role/visibility filtering on `GET /campaigns/{id}/clips`, disk file cleanup on `DELETE /clips/{id}`, and `Accept-Ranges`/`Content-Range`/`Content-Length` CORS exposure for browser video scrubbing.
 
 > [2026-12-12 16:42] [@david] Influencer tags are read-only: shown to the influencer (`GET /me` → `influencer.tags`) but not editable by them, so `PATCH /influencers/me` was removed. Tags come from HypeUp's profiling (seed data for now).
