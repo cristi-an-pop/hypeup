@@ -38,6 +38,9 @@ export type ClipReasonTag =
   | 'MEME_POTENTIAL';   // setup and reaction that could be shared as a meme
 export type AspectRatio = '9:16' | '1:1' | '16:9';
 export type ReframeMethod = 'CENTER_CROP' | 'SUBJECT_CROP' | 'LOGO_AWARE_CROP' | 'FIT_BLUR_PAD';
+export type ClipOrigin = 'AI' | 'MANUAL';
+export type ClipStatus = 'READY' | 'ANALYZING' | 'RENDERING' | 'FAILED';
+export type ClipVisibility = 'PRIVATE_BRAND' | 'SHARED_WITH_CREATORS';
 
 // One predefined tag list shared by influencer profiles and events (Pillar III).
 // PROVISIONAL contents: edit here and in schemas.py together.
@@ -226,6 +229,44 @@ export interface Footage {
   uploadedAt: IsoDateTime;
 }
 
+export interface TranscriptWord {
+  word: string;
+  start: number; // clip-relative seconds
+  end: number;   // clip-relative seconds
+  confidence?: number;
+}
+
+export interface TrackedDetection {
+  trackId: number;
+  label: string;
+  isCompetitor: boolean;
+  confidence: number; // 0..1
+  box2d: [number, number, number, number]; // [ymin, xmin, ymax, xmax] normalized 0..1000 in source frame
+  screenAreaPct: number; // 0..100
+}
+
+export interface TrackedBoxSample {
+  tSec: number; // clip-relative seconds
+  detections: TrackedDetection[];
+}
+
+export interface CropKeyframe {
+  tSec: number; // clip-relative seconds
+  x: number;    // source crop left in pixels
+  y: number;    // source crop top in pixels
+  w: number;    // source crop width in pixels
+  h: number;    // source crop height in pixels
+}
+
+export interface ReframeGeometry {
+  srcWidth: number;
+  srcHeight: number;
+  dstWidth: number;
+  dstHeight: number;
+  method: ReframeMethod;
+  cropTrack: CropKeyframe[];
+}
+
 export interface EventClip {
   id: string;
   campaignId: string;
@@ -233,7 +274,7 @@ export interface EventClip {
   title: string;
   mode: ClipMode;
   reasonTag: ClipReasonTag;
-  startSec: number; // in the footage; endSec − startSec is 7..15
+  startSec: number; // in the footage; endSec − startSec is 3..60 (AI picks 7..15)
   endSec: number;
   // Hook (P I sheet item 5, "hooks at the beginning"): a short text burned over the first 1–3 s of the clip,
   // e.g. "Wait for the drop 🔥", so viewers stop scrolling. The AI suggests it, the user can edit it
@@ -246,6 +287,13 @@ export interface EventClip {
   aspectRatio: AspectRatio;
   reframe: ReframeMethod;
   clipUrl: string;
+  origin?: ClipOrigin;
+  status?: ClipStatus;
+  visibility?: ClipVisibility;
+  transcriptSnippet?: string;
+  transcriptWords?: TranscriptWord[];
+  trackedBoxes?: TrackedBoxSample[];
+  reframeGeometry?: ReframeGeometry;
 }
 
 // An existing post that already promotes the brand (Pillar II popular clips check), found for one campaign.

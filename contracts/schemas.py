@@ -71,6 +71,9 @@ ClipReasonTag = Literal[
 ]
 AspectRatio = Literal["9:16", "1:1", "16:9"]
 ReframeMethod = Literal["CENTER_CROP", "SUBJECT_CROP", "LOGO_AWARE_CROP", "FIT_BLUR_PAD"]
+ClipOrigin = Literal["AI", "MANUAL"]
+ClipStatus = Literal["READY", "ANALYZING", "RENDERING", "FAILED"]
+ClipVisibility = Literal["PRIVATE_BRAND", "SHARED_WITH_CREATORS"]
 
 # One predefined tag list shared by influencer profiles and events (Pillar III).
 # PROVISIONAL contents: edit here and in types.ts together.
@@ -220,6 +223,15 @@ class BlindOffer(BaseModel):
         return self
 
 
+def _validate_box2d(v: Tuple[int, int, int, int]) -> Tuple[int, int, int, int]:
+    ymin, xmin, ymax, xmax = v
+    if not all(0 <= c <= 1000 for c in v):
+        raise ValueError("box2d values must be within 0..1000")
+    if ymin >= ymax or xmin >= xmax:
+        raise ValueError("box2d must be [ymin, xmin, ymax, xmax] with min < max")
+    return v
+
+
 class LogoDetection(BaseModel):
     label: str
     isCompetitor: bool
@@ -230,12 +242,7 @@ class LogoDetection(BaseModel):
     @field_validator("box2d")
     @classmethod
     def _box(cls, v):
-        ymin, xmin, ymax, xmax = v
-        if not all(0 <= c <= 1000 for c in v):
-            raise ValueError("box2d values must be within 0..1000")
-        if ymin >= ymax or xmin >= xmax:
-            raise ValueError("box2d must be [ymin, xmin, ymax, xmax] with min < max")
-        return v
+        return _validate_box2d(v)
 
 
 class AuditedFrame(BaseModel):
@@ -373,6 +380,54 @@ class Footage(BaseModel):
     uploadedAt: IsoDateTime
 
 
+class TranscriptWord(BaseModel):
+    """Word-level timestamp relative to clip startSec."""
+    word: str
+    start: Annotated[float, Field(ge=0)]
+    end: Annotated[float, Field(ge=0)]
+    confidence: Ratio = 1.0
+
+
+class TrackedDetection(BaseModel):
+    """Logo/brand detection associated with a persistent trackId in source 0..1000 coords."""
+    trackId: Annotated[int, Field(ge=1)]
+    label: str
+    isCompetitor: bool = False
+    confidence: Ratio
+    box2d: Tuple[int, int, int, int]
+    screenAreaPct: Pct
+
+    @field_validator("box2d")
+    @classmethod
+    def _box(cls, v):
+        return _validate_box2d(v)
+
+
+class TrackedBoxSample(BaseModel):
+    """Frame sample of tracked brand/competitor boxes at clip-relative tSec."""
+    tSec: Annotated[float, Field(ge=0)]
+    detections: List[TrackedDetection] = Field(default_factory=list)
+
+
+class CropKeyframe(BaseModel):
+    """Source-pixel crop window at clip-relative tSec."""
+    tSec: Annotated[float, Field(ge=0)]
+    x: Annotated[float, Field(ge=0)]
+    y: Annotated[float, Field(ge=0)]
+    w: Annotated[float, Field(gt=0)]
+    h: Annotated[float, Field(gt=0)]
+
+
+class ReframeGeometry(BaseModel):
+    """Exact source-to-output geometry so frontend X-Ray Canvas aligns boxes without drift."""
+    srcWidth: Annotated[int, Field(gt=0)]
+    srcHeight: Annotated[int, Field(gt=0)]
+    dstWidth: Annotated[int, Field(gt=0)]
+    dstHeight: Annotated[int, Field(gt=0)]
+    method: ReframeMethod
+    cropTrack: List[CropKeyframe] = Field(default_factory=list)
+
+
 class EventClip(BaseModel):
     id: str
     campaignId: str
@@ -380,7 +435,7 @@ class EventClip(BaseModel):
     title: str
     mode: ClipMode
     reasonTag: ClipReasonTag
-    startSec: Annotated[float, Field(ge=0)]  # in the footage; endSec - startSec is 7..15
+    startSec: Annotated[float, Field(ge=0)]  # in the footage; endSec - startSec is 3..60 (AI picks 7..15)
     endSec: float
     # Hook (P I sheet item 5, "hooks at the beginning"): a short text burned over the first 1-3 s of the clip,
     # e.g. "Wait for the drop", so viewers stop scrolling. The AI suggests it, the user can edit it
@@ -393,12 +448,19 @@ class EventClip(BaseModel):
     aspectRatio: AspectRatio = "9:16"
     reframe: ReframeMethod
     clipUrl: str
+    origin: ClipOrigin = "AI"
+    status: ClipStatus = "READY"
+    visibility: ClipVisibility = "SHARED_WITH_CREATORS"
+    transcriptSnippet: Optional[str] = None
+    transcriptWords: List[TranscriptWord] = Field(default_factory=list)
+    trackedBoxes: List[TrackedBoxSample] = Field(default_factory=list)
+    reframeGeometry: Optional[ReframeGeometry] = None
 
     @model_validator(mode="after")
     def _length(self):
         length = self.endSec - self.startSec
-        if not 7 - 0.05 <= length <= 15 + 0.05:
-            raise ValueError(f"clip length {length:.2f}s must be 7..15s")
+        if not 3.0 - 0.05 <= length <= 60.0 + 0.05:
+            raise ValueError(f"clip length {length:.2f}s must be 3..60s")
         return self
 
 
