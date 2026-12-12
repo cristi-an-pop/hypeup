@@ -239,6 +239,8 @@ def test_worker_result_is_used(tmp_path, monkeypatch):
                               request=httpx.Request("POST", url))
     monkeypatch.setattr(audit.httpx, "post", fake_worker)
     sub_id = submit(client, "usr_inf_andrei").json()["id"]
-    assert sent["url"].endswith("/audit") and set(sent["body"]) == {"submission", "rules", "videoPath"}
+    assert sent["url"].endswith("/audit")
+    assert set(sent["body"]) == {"submission", "rules", "videoPath", "influencerHandle"}  # no logo file in tests
+    assert sent["body"]["influencerHandle"] == "@andrei.vibes"
     assert client.get(f"/submissions/{sub_id}", headers=auth(client, "usr_inf_andrei")).json()["status"] == "REJECTED"
     assert ledger(client) == [("LOCK", 300.0)]

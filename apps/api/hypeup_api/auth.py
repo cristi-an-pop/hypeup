@@ -4,7 +4,8 @@ from __future__ import annotations
 import hashlib
 import hmac
 
-from fastapi import Depends, Header, Request
+from fastapi import Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from contracts.schemas import User
 
@@ -28,11 +29,16 @@ def get_store(request: Request) -> Store:
     return request.app.state.store
 
 
-def current_user(request: Request, authorization: str | None = Header(default=None),
+# A declared bearer scheme (not a plain header parameter): the /docs page then shows an "Authorize" button and sends
+# the token. Browsers and Swagger UI drop a header parameter named "Authorization", so that never reached the api.
+bearer = HTTPBearer(auto_error=False, description="Paste the token from POST /auth/login (without 'Bearer').")
+
+
+def current_user(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
                  store: Store = Depends(get_store)) -> User:
-    if not authorization or not authorization.lower().startswith("bearer "):
+    if credentials is None or credentials.scheme.lower() != "bearer":
         raise ApiError(401, "UNAUTHORIZED", "Missing bearer token; sign in with POST /auth/login")
-    user_id = read_token(authorization[7:].strip(), request.app.state.settings.token_secret)
+    user_id = read_token(credentials.credentials.strip(), request.app.state.settings.token_secret)
     user = store.get_user(user_id) if user_id else None
     if user is None:
         raise ApiError(401, "UNAUTHORIZED", "Invalid token")

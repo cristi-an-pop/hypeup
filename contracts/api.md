@@ -99,7 +99,7 @@ On a finished audit the api, in one database transaction:
 | Method and path | Body | Returns | Notes |
 | --- | --- | --- | --- |
 | `GET /health` | — | `{ "ok": true, "mockAi": boolean }` | |
-| `POST /audit` | `{ submission: Submission, rules: CampaignRules, videoPath: string, metrics?: PostMetrics }` | `AuditScorecard` with payout fields 0 | The api fills payout fields after the ledger step. `MOCK_AI=true` returns `mock-audit.json`-shaped results. |
+| `POST /audit` | `{ submission: Submission, rules: CampaignRules, videoPath: string, metrics?: PostMetrics, influencerHandle?: string, sponsorLogoPath?: string }` | `AuditScorecard` with payout fields 0 | The api fills payout fields after the ledger step. `MOCK_AI=true` returns `mock-audit.json`-shaped results. |
 | `POST /clips` | `{ footage: Footage, footagePath: string, mode: ClipMode, aspectRatio: AspectRatio, maxClips: number, sponsorLogoPath?: string, brandName?: string }` | `EventClip[]` | Renders clips to disk and returns their paths as `clipUrl`. |
 | `POST /render-clip` | `{ clip: EventClip, footagePath: string }` | `EventClip` | Re-renders after a hook or trim edit. |
 | `POST /suggest-tags` | `{ title, description, targetAudience? }` | `{ "tags": Tag[] }` | Only values from `TAGS`. |
@@ -111,3 +111,5 @@ On a finished audit the api, in one database transaction:
 - Pagination is not defined; lists are small for the demo.
 - Brand subscription plans and the Pro limit for organic leads have no data yet.
 - At `endsAt`, submissions still `AWAITING_BUDGET` stay unpaid; the brand is warned before the end date.
+
+> [2026-12-12 13:59] [@david] `/audit` also takes `influencerHandle` and `sponsorLogoPath` (the event logo, as a reference image), as the worker already accepts. The api decides rule 1.1 (`metrics_views`) itself from the numbers it read, and recomputes the status, so a video with an unreadable post is never paid by mistake.
