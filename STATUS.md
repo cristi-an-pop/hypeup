@@ -8,14 +8,17 @@
 ## Team Lanes
 | Git User | Lane | Folder | Local Port |
 | :--- | :--- | :--- | :--- |
-| _TBD_ | SWE 1 — Frontend & Demo UX | `apps/web/` | `3000` |
-| _TBD_ | SWE 2 — Backend, Escrow & Scraping | `apps/api/` | `8000` |
-| _TBD_ | SWE 3 — AI Auditor & Clip Studio | `services/ai-worker/` | `8001` |
+| @Dorian-Dumitru Pop | SWE 1 — Frontend & Demo UX | `apps/web/` | `3000` |
+| @david | SWE 2 — Backend, Escrow & Scraping | `apps/api/` | `8000` |
+| @Cristian Andrei Pop | SWE 3 — AI Auditor & Clip Studio | `services/ai-worker/` | `8001` |
+
+> [2026-12-12 12:59] [@david] Lanes assigned by the team: web = Dorian, api = David, ai-worker = Cristian. Work only in your lane's folder; `contracts/` changes are agreed at the table.
 
 ## In Progress
 | Git User | Lane | Branch | Task | Updated |
 | :--- | :--- | :--- | :--- | :--- |
 | @Cristian Andrei Pop | All Pillars (SWE 1 / 2 / 3) | `main` | Pillar I aligned; ready to lock 12h closed-loop API spec & scaffold web/api/ai-worker | 2026-12-12 10:37 |
+| @david | SWE 2 — Backend API | `main` | [2026-12-12 12:59] [@david] Scaffold `apps/api` (FastAPI + SQLite): seeded users/events/influencers, held-funds ledger, routes from `contracts/api.md`, calls ai-worker `/audit` with mock fallback | 2026-12-12 12:59 |
 
 ## Blocked / Needs Sync
 | Git User | Blocker | Needs From | Updated |
