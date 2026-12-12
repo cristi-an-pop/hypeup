@@ -138,7 +138,8 @@ async def audit_single_frame(
 
     frame_img = Image.open(frame_path).convert("RGB")
     contents: List[Any] = []
-    if reference_logo_path is not None and reference_logo_path.exists():
+    has_ref = reference_logo_path is not None and reference_logo_path.exists()
+    if has_ref:
         ref_img = Image.open(reference_logo_path).convert("RGB")
         contents.append(f"Reference sponsor logo for {target_brand}:")
         contents.append(ref_img)
@@ -155,12 +156,16 @@ async def audit_single_frame(
         if block_hate_speech
         else ""
     )
+    ref_clause = (
+        " Only report detections you can clearly see in the video frame (never return boxes from the reference logo)."
+        if has_ref
+        else " Detect zero-shot from the video frame alone (no reference logo provided). Return empty detections if not clearly visible."
+    )
 
     prompt = (
-        f"Inspect this single video frame for visible logos or branded products belonging to '{target_brand}'. "
+        f"Inspect this single video frame for visible logos, wordmarks, signage, or branded products belonging to '{target_brand}'. "
         f"{product_clause}{competitor_clause}{safety_clause} "
-        "Return bounding boxes as box2d=[ymin, xmin, ymax, xmax] normalized in 0..1000. "
-        "Only report detections you can clearly see in the video frame (never return boxes from the reference logo)."
+        f"Return bounding boxes as box2d=[ymin, xmin, ymax, xmax] normalized in 0..1000.{ref_clause}"
     )
     contents.append("Video frame to inspect:")
     contents.append(frame_img)

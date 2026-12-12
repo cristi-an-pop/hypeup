@@ -331,15 +331,11 @@ def select_non_overlapping(
 
 
 def _resolve_sponsor_logo(sponsor_logo_path_str: Optional[str], brand_name: Optional[str]) -> Optional[Path]:
-    s = config.get_settings()
+    del brand_name
     if sponsor_logo_path_str:
         p = config.resolve_media_path(sponsor_logo_path_str)
         if p.exists():
             return p
-    if (brand_name or "").strip().lower() == "volt":
-        volt = s.demo_dir / "volt.png"
-        if volt.exists():
-            return volt
     return None
 
 
@@ -371,7 +367,18 @@ async def generate_clips(req) -> List[EventClip]:
     brand_name = (req.brandName or "Sponsor").strip() or "Sponsor"
     sponsor_logo_path = _resolve_sponsor_logo(req.sponsorLogoPath, req.brandName)
 
-    if not settings.mock_ai and settings.gemini_api_key:
+    if settings.mock_ai:
+        # Deterministic mock enrichment (MOCK_AI=true only)
+        if req.mode == "SPONSOR" and candidates:
+            candidates[0].reason_tag = "SPONSOR_VISIBLE"
+            candidates[0].title = f"{brand_name} stage highlight"
+            candidates[0].hook_text = f"{brand_name} lights up the crowd"
+            # Known demo banner region for deterministic offline mock validation
+            candidates[0].has_logo = True
+            candidates[0].logo_box = (541, 14, 715, 237)
+    elif not settings.gemini_api_key:
+        logger.warning("MOCK_AI=false but GEMINI_API_KEY is not configured; using signal-based windows without AI tags")
+    else:
         from adapters import gemini_adapter
 
         # 1. In SPONSOR mode, locate target sponsor logo on candidate frames first
@@ -432,16 +439,7 @@ async def generate_clips(req) -> List[EventClip]:
                 if hook:
                     c.hook_text = hook
         except Exception as exc:
-            logger.warning("Gemini classify_clip_candidates failed, using deterministic tags: %s", exc)
-    else:
-        # Deterministic mock enrichment
-        if req.mode == "SPONSOR" and candidates:
-            candidates[0].reason_tag = "SPONSOR_VISIBLE"
-            candidates[0].title = f"{brand_name} stage highlight"
-            candidates[0].hook_text = f"{brand_name} lights up the crowd"
-            # Known VOLT left-side banner region for deterministic demo validation
-            candidates[0].has_logo = True
-            candidates[0].logo_box = (541, 14, 715, 237)
+            logger.warning("Gemini classify_clip_candidates failed, using signal-only tags: %s", exc)
 
     chosen = select_non_overlapping(
         candidates=candidates,

@@ -515,15 +515,11 @@ def _resolve_reference_logo(
     sponsor_logo_path_str: Optional[str],
     target_brand: str,
 ) -> Optional[Path]:
-    s = config.get_settings()
+    del target_brand
     if sponsor_logo_path_str:
         p = config.resolve_media_path(sponsor_logo_path_str)
         if p.exists():
             return p
-    if target_brand.strip().lower() == "volt":
-        volt_logo = s.demo_dir / "volt.png"
-        if volt_logo.exists():
-            return volt_logo
     return None
 
 

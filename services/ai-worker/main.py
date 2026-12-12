@@ -100,7 +100,7 @@ def _mock_clips(req: ClipsRequest) -> List[EventClip]:
                 reasonTag="SPONSOR_VISIBLE",
                 startSec=1.5,
                 endSec=11.5,
-                hookText=f"{req.brandName or 'VOLT'} lights up the mainstage",
+                hookText=f"{req.brandName or 'Sponsor'} lights up the mainstage",
                 aspectRatio=req.aspectRatio,
                 reframe="LOGO_AWARE_CROP",
                 clipUrl="/media/demo/sponsor-crop.mp4",
