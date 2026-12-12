@@ -1,6 +1,7 @@
 # API routes (initial definition)
 
 > [2026-12-12 12:30] [@david] First definition of the routes between web (3000), api (8000) and ai-worker (8001). Types are in `types.ts` / `schemas.py`; conventions in `README.md`. Change a route here and in `DECISIONS.md` in the same commit.
+> [2026-12-12 12:50] [@david] Added event end date, offer budget check with `BUDGET_EXHAUSTED`, budget top-up, views re-check while `AWAITING_METRICS`, and payout states.
 
 **Who calls whom.** The web app calls only the api. The api calls the ai-worker. The ai-worker never touches the database or the ledger; it returns results and the api stores them and moves money.
 
@@ -8,6 +9,7 @@
 - JSON bodies, except uploads (`multipart/form-data`).
 - Auth: `Authorization: Bearer <token>` from `POST /auth/login`. Routes marked BRAND or INFLUENCER return `403` for the other role, and `403` when the caller does not own the resource (for example another brand's event).
 - Errors: `{"error": {"code": "BUDGET_EXHAUSTED", "message": "..."}}` with `400` invalid input, `401` no token, `403` wrong role or owner, `404` not found, `409` conflict (state does not allow it), `422` schema validation.
+- `BUDGET_EXHAUSTED` (`409`) carries `{ "freeEur": number, "neededEur": number }` in `error.details`, so the web app can show "€X left, this needs €Y: top up the budget or lower the price" with a **Top up** button.
 - Uploaded files are served at `GET /media/...` and referenced by URL in responses (`logoUrl`, `videoUrl`, `clipUrl`).
 - Mock modes: `NEXT_PUBLIC_USE_MOCK=true` makes the web app read fixtures instead of the api; `MOCK_AI=true` makes the ai-worker return deterministic results.
 
@@ -26,11 +28,13 @@
 | Method and path | Role | Body | Returns | Notes |
 | --- | --- | --- | --- | --- |
 | `POST /suggestions/tags` | BRAND | `{ title, description, targetAudience? }` | `{ "tags": Tag[] }` | Calls ai-worker; keyword fallback offline. Used while filling the form. |
-| `POST /campaigns` | BRAND | multipart: `logo` file + `data` JSON (`title, description, websiteUrl, targetAudience?, tags, maxVideos, maxVideosPerInfluencer, payoutPerVideoEur, rules`) | `Campaign` | Sets `budgetEur`, `escrowRemainingEur = budgetEur`, writes `LOCK`. |
+| `POST /campaigns` | BRAND | multipart: `logo` file + `data` JSON (`title, description, websiteUrl, targetAudience?, tags, maxVideos, maxVideosPerInfluencer, payoutPerVideoEur, endsAt, rules`) | `Campaign` | Sets `budgetEur = maxVideos × payoutPerVideoEur`, `escrowRemainingEur = budgetEur`, `committedEur = 0`, writes `LOCK`. `400` if `endsAt` is not in the future. |
 | `GET /campaigns` | any | query `?mine=true` (brand's own) | `Campaign[]` | Influencers see `OPEN` events. |
 | `GET /campaigns/{id}` | any | — | `Campaign` | |
 | `GET /campaigns/{id}/suggested-influencers` | BRAND owner | query `?limit=10` | `SuggestedInfluencer[]` | Filter on shared tags; sort by overlap, city, engagement. |
-| `POST /campaigns/{id}/close` | BRAND owner | — | `Campaign` | Writes `REFUND` for `escrowRemainingEur`, sets `CLOSED`. Optional for the demo. |
+| `POST /campaigns/{id}/top-up` | BRAND owner | `{ amountEur, addVideos? }` | `Campaign` | Adds to `budgetEur` and `escrowRemainingEur`, optionally raises `maxVideos`, writes another `LOCK`. Then pays `AWAITING_BUDGET` submissions, oldest first, while free budget lasts. `409` if `CLOSED`. |
+| `PATCH /campaigns/{id}` | BRAND owner | `{ maxVideos?, payoutPerVideoEur?, endsAt? }` | `Campaign` | Other ways to adjust: fewer videos, a lower price for future videos, a later end. `409` if the change would need more money than is free (top up first). |
+| `POST /campaigns/{id}/close` | BRAND owner | — | `Campaign` | Writes `REFUND` for `escrowRemainingEur`, sets `CLOSED`, declines pending offers. Also runs automatically at `endsAt` (the api checks on each request). |
 
 ### Influencers
 
@@ -44,23 +48,28 @@
 
 | Method and path | Role | Body | Returns | Notes |
 | --- | --- | --- | --- | --- |
-| `POST /offers` | BRAND owner | `{ campaignId, influencerId, offeredPayoutEur, message }` | `BlindOffer` | `409` if the event is closed or an offer to this influencer is already pending. |
+| `POST /offers` | BRAND owner | `{ campaignId, influencerId, offeredPayoutEur, message }` | `BlindOffer` | Sending is the brand's approval of the price. `409 BUDGET_EXHAUSTED` if `offeredPayoutEur > escrowRemainingEur − committedEur`; otherwise adds it to `committedEur`. `409` if the event is closed or an offer to this influencer is already pending. |
 | `GET /offers` | any | query `?campaignId=` (brand) | `BlindOffer[]` | Influencers get their own offers. |
 | `POST /offers/{id}/accept` | INFLUENCER (recipient) | — | `BlindOffer` | `409` unless `PENDING`. |
-| `POST /offers/{id}/decline` | INFLUENCER (recipient) | — | `BlindOffer` | `409` unless `PENDING`. |
+| `POST /offers/{id}/decline` | INFLUENCER (recipient) | — | `BlindOffer` | `409` unless `PENDING`. Releases the price from `committedEur`. |
 
 ### Submissions and verification (Pillar II)
 
 | Method and path | Role | Body | Returns | Notes |
 | --- | --- | --- | --- | --- |
-| `POST /submissions` | INFLUENCER | multipart: `video` file + `data` JSON (`campaignId, platform, caption, postUrl?, offerId?`) | `Submission` (`PENDING`) | Starts the audit in the background. `409` if the event is closed or the offer is not this influencer's accepted offer. |
-| `GET /submissions/{id}` | owner influencer or event's brand | — | `Submission` | Web polls every 2 s until `VERIFIED`, `REJECTED` or `NEEDS_REVIEW`. |
+| `POST /submissions` | INFLUENCER | multipart: `video` file + `data` JSON (`campaignId, platform, caption, postUrl?, offerId?`) | `Submission` (`PENDING`) | Starts the audit in the background. `409` if the event is closed or past `endsAt`, or the offer is not this influencer's accepted offer. |
+| `GET /submissions/{id}` | owner influencer or event's brand | — | `Submission` | Web polls every 2 s until it leaves `PENDING`/`AUDITING`. |
+| `POST /submissions/{id}/recheck-metrics` | event's BRAND or the api's daily job | — | `Submission` | Only while `AWAITING_METRICS`: scrapes the post again (see below). For the demo, a **Re-check views** button with cached numbers. |
 | `GET /submissions/{id}/scorecard` | same | — | `AuditScorecard` | `404` until the audit finishes. |
 | `GET /campaigns/{id}/submissions` | BRAND owner | — | `Submission[]` | |
 
 On a finished audit the api, in one database transaction:
 1. Stores the scorecard.
-2. If `VERIFIED`: price = accepted offer's `offeredPayoutEur` if `offerId`, else `payoutPerVideoEur`. Skip payment (keep `VERIFIED`, payout 0, evidence "budget exhausted" or "per-influencer limit reached") if `escrowRemainingEur < price` or the influencer already has `maxVideosPerInfluencer` paid videos in this event. Otherwise decrease `escrowRemainingEur` by the price, write `RELEASE` (net) and `FEE`, and add the net to the influencer's wallet. A unique index on `RELEASE.submissionId` prevents paying twice.
+2. If `AWAITING_METRICS` (content rules passed, views below `minViews`): sets `metricsDeadline = min(submittedAt + METRICS_RECHECK_MAX_DAYS, endsAt)`. A daily job (`METRICS_RECHECK_INTERVAL_HOURS`) scrapes the post again: views ≥ `minViews` → the metrics rule becomes `PASSED` and the submission `VERIFIED`; deadline reached → `FAILED`, `REJECTED`.
+3. If `VERIFIED`: price = accepted offer's `offeredPayoutEur` if `offerId` (already in `committedEur`), else `payoutPerVideoEur` (must fit in `escrowRemainingEur − committedEur`).
+   - Influencer already has `maxVideosPerInfluencer` paid videos here → `payoutStatus = LIMIT_REACHED`, no money moves.
+   - Not enough budget → `payoutStatus = AWAITING_BUDGET`, no money moves, and the brand sees a warning: "A video passed but the budget is used up: top up to pay it." A top-up pays it.
+   - Otherwise decrease `escrowRemainingEur` (and `committedEur` for an offer) by the price, write `RELEASE` (net) and `FEE`, add the net to the influencer's wallet, `payoutStatus = PAID`. A unique index on `RELEASE.submissionId` prevents paying twice.
 
 ### Held funds
 
@@ -100,3 +109,4 @@ On a finished audit the api, in one database transaction:
 
 - Pagination is not defined; lists are small for the demo.
 - Brand subscription plans and the Pro limit for organic leads have no data yet.
+- At `endsAt`, submissions still `AWAITING_BUDGET` stay unpaid; the brand is warned before the end date.

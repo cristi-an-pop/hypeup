@@ -54,6 +54,7 @@ Use one formula for every campaign, show it next to the number, and compare only
 ## Hackathon implementation
 
 > [2026-12-12 12:01] [@david] Simple atomic ledger in the database, no payment provider. Based on the team's plan, adjusted to fit the contracts.
+> [2026-12-12 12:51] [@david] Added offer commitments, the budget-exhausted warning, top-ups and the event end date.
 > [2026-12-12 12:30] [@david] The fee is now taken from each paid video, not charged upfront: the brand pays a fixed budget and HYPEUP earns only on accomplished videos. Added offer prices and the per-influencer limit.
 
 No Stripe for the demo: Connect onboarding and KYC would take hours. Money is simulated in `apps/api`'s database (SQLite now; the same SQL works on Postgres). Use Python `Decimal` and store cents or `NUMERIC(12,2)`, never floats.
@@ -69,6 +70,8 @@ The brand pays a fixed budget, `maxVideos × payoutPerVideoEur`. For each video 
 | `campaigns` | `budgetEur` | `maxVideos × payoutPerVideoEur`, paid by the brand |
 | `campaigns` | `escrowRemainingEur` | Starts equal to `budgetEur`; goes down by the gross price of each paid video |
 | `campaigns` | `payoutPerVideoEur` | Gross price per video, before the fee |
+| `campaigns` | `committedEur` | Promised to pending or accepted offers, not yet paid. Free budget = `escrowRemainingEur − committedEur` |
+| `campaigns` | `endsAt` | End date: no new offers or submissions after it; unused budget refunded |
 | `campaigns` | `maxVideosPerInfluencer` | Paid videos allowed per influencer (default 1) |
 | `offers` | `offeredPayoutEur` | Gross price agreed in an accepted blind offer |
 | `influencers` | `walletBalanceEur` | Simulated money received, net of fee |
@@ -78,22 +81,25 @@ Unique index on `ledger_entries(submissionId)` where `type = 'RELEASE'`, so one 
 
 ### Operations
 
-1. **Create event** (`POST /campaigns`), one transaction: `escrowRemainingEur = budgetEur`; insert `LOCK` for `budgetEur`.
-2. **Submission `VERIFIED`**, one transaction:
+1. **Create event** (`POST /campaigns`), one transaction: `escrowRemainingEur = budgetEur`, `committedEur = 0`; insert `LOCK` for `budgetEur`.
+2. **Send offer** (`POST /offers`): the brand approves the price by sending it. `UPDATE campaigns SET committedEur = committedEur + :price WHERE id = :id AND escrowRemainingEur - committedEur >= :price`. If no row changed, return `409 BUDGET_EXHAUSTED` with the free amount: the brand tops up or lowers the price. A declined or lapsed offer subtracts its price from `committedEur` again.
+3. **Submission `VERIFIED`**, one transaction:
    - Price `P` = the accepted offer's `offeredPayoutEur` if the submission has `offerId`, otherwise `payoutPerVideoEur`.
-   - If the influencer already has `maxVideosPerInfluencer` `RELEASE` rows in this event: no payment, evidence "per-influencer limit reached".
-   - `UPDATE campaigns SET escrowRemainingEur = escrowRemainingEur - :P WHERE id = :id AND escrowRemainingEur >= :P`. If no row changed: no payment, evidence "budget exhausted".
+   - If the influencer already has `maxVideosPerInfluencer` `RELEASE` rows in this event: no payment, `payoutStatus = LIMIT_REACHED`.
+   - Offer video: `UPDATE campaigns SET escrowRemainingEur = escrowRemainingEur - :P, committedEur = committedEur - :P WHERE id = :id` (the money was committed when the offer was sent). Open-call video: `UPDATE campaigns SET escrowRemainingEur = escrowRemainingEur - :P WHERE id = :id AND escrowRemainingEur - committedEur >= :P`. If no row changed: no payment, `payoutStatus = AWAITING_BUDGET`, and the brand sees "a video passed but the budget is used up: top up to pay it".
    - `fee = to_cents(P × PLATFORM_FEE_PCT / 100)`, `net = P − fee`.
    - Insert `RELEASE` for `net` and `FEE` for `fee`. If the unique index rejects the `RELEASE`, the submission was already paid: roll back and return the stored result.
-   - `walletBalanceEur += net`; scorecard `payoutGrossEur = P`, `feeEur = fee`, `payoutReleasedEur = net`.
-3. **Submission `REJECTED` or `NEEDS_REVIEW`**: no money moves. A reviewer can later mark a `NEEDS_REVIEW` submission `VERIFIED`, which runs step 2.
-4. **Close event** (only if time remains): insert `REFUND` for `escrowRemainingEur` and set it to 0.
+   - `walletBalanceEur += net`; scorecard `payoutGrossEur = P`, `feeEur = fee`, `payoutReleasedEur = net`; `payoutStatus = PAID`.
+4. **Submission `AWAITING_METRICS`, `REJECTED` or `NEEDS_REVIEW`**: no money moves. When the views re-check passes, or a reviewer marks a `NEEDS_REVIEW` submission `VERIFIED`, step 3 runs.
+5. **Top up** (`POST /campaigns/{id}/top-up`): add the amount to `budgetEur` and `escrowRemainingEur` (optionally raise `maxVideos`), insert another `LOCK`, then run step 3 for `AWAITING_BUDGET` submissions, oldest first, while free budget lasts.
+6. **Close event** (at `endsAt`, or by the brand): decline pending offers, set `committedEur = 0`, insert `REFUND` for `escrowRemainingEur` and set it to 0. For the demo the api can check `endsAt` on each request instead of running a scheduler.
 
 The conditional `UPDATE` plus the unique index make double payments impossible even if the auditor reports the same result twice.
 
 ### What the demo shows
 
 - On the event: "€1,000 held for payouts" with a progress bar (avoid the word "escrow", see above).
+- When an offer or a passed video doesn't fit: a "Budget used up — €X left" warning with a **Top up** button.
 - Live: a clip passes the audit → the event's held amount drops (€1,000 → €900), the influencer's wallet shows +€90, and `RELEASE €90` and `FEE €10` rows appear in the transactions table.
 
 ### If 20 minutes remain at the end

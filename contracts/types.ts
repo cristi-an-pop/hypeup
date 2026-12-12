@@ -9,15 +9,19 @@ export type Eur = number;
 
 export type AccountRole = 'BRAND' | 'INFLUENCER';
 // NEEDS_REVIEW: no rule failed but at least one could not be checked (provider error); a person decides.
-export type AuditStatus = 'PENDING' | 'AUDITING' | 'VERIFIED' | 'REJECTED' | 'NEEDS_REVIEW';
+// AWAITING_METRICS: content rules passed; views are re-checked daily until they reach minViews or Submission.metricsDeadline.
+export type AuditStatus = 'PENDING' | 'AUDITING' | 'AWAITING_METRICS' | 'VERIFIED' | 'REJECTED' | 'NEEDS_REVIEW';
 // MUSIC_ONLY_FALLBACK: no speech found; spoken rules use the caption where allowed (see Pillar II doc).
 export type PipelineMode = 'TRANSCRIPT_TARGETED' | 'MUSIC_ONLY_FALLBACK';
 export type OfferStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED';
 export type CampaignStatus = 'OPEN' | 'CLOSED';
 export type SocialPlatform = 'TIKTOK' | 'INSTAGRAM';
 export type LedgerEntryType = 'LOCK' | 'FEE' | 'RELEASE' | 'REFUND';
+// Payment state of a VERIFIED submission. AWAITING_BUDGET: passed but the event's budget is used up; paid after the brand tops up.
+export type PayoutStatus = 'PAID' | 'AWAITING_BUDGET' | 'LIMIT_REACHED';
 // SKIPPED: rule not required by the brand or not applicable (e.g. no public post yet). ERROR: check could not run.
-export type RuleResult = 'PASSED' | 'FAILED' | 'SKIPPED' | 'ERROR';
+// WAITING: metrics rule only; views below minViews for now, re-checked until the deadline, then PASSED or FAILED.
+export type RuleResult = 'PASSED' | 'FAILED' | 'SKIPPED' | 'ERROR' | 'WAITING';
 export type Sentiment = 'POSITIVE' | 'NEUTRAL' | 'NEGATIVE';
 
 // Pillar I
@@ -94,13 +98,15 @@ export interface Campaign {
   targetAudience?: string;
   tags: Tag[];
   status: CampaignStatus;
-  budgetEur: Eur; // = maxVideos × payoutPerVideoEur, paid by the brand; fee comes out of each payout
-  escrowRemainingEur: Eur; // 0..budgetEur
+  budgetEur: Eur; // everything the brand paid in: maxVideos × payoutPerVideoEur at creation, plus top-ups; fee comes out of each payout
+  escrowRemainingEur: Eur; // 0..budgetEur, not yet paid out
+  committedEur: Eur; // 0..escrowRemainingEur, held for PENDING/ACCEPTED offers not yet paid; free budget = escrowRemainingEur − committedEur
   maxVideos: number;
   maxVideosPerInfluencer: number; // 1..maxVideos; enforced when a submission is VERIFIED
   payoutPerVideoEur: Eur; // gross price per video, before the platform fee
   rules: CampaignRules;
   createdAt: IsoDateTime;
+  endsAt: IsoDateTime; // after createdAt; no new submissions or offers after it, then CLOSED and unused budget refunded
 }
 
 // One profile per platform account; (platform, handle) is unique.
@@ -119,6 +125,8 @@ export interface Influencer {
 }
 
 // Brand → chosen influencer. An accepted offer's price replaces payoutPerVideoEur for submissions that reference it.
+// Sending it is the brand's approval of the price: refused (BUDGET_EXHAUSTED) if it exceeds the free budget, otherwise
+// added to Campaign.committedEur until it is paid, declined, or the event ends.
 export interface BlindOffer {
   id: string;
   campaignId: string;
@@ -163,6 +171,8 @@ export interface Submission {
   caption: string; // checked by rules 1.4, 1.6, 1.7 and 1.9
   submittedAt: IsoDateTime;
   status: AuditStatus;
+  metricsDeadline?: IsoDateTime; // set while AWAITING_METRICS: min(submittedAt + METRICS_RECHECK_MAX_DAYS, Campaign.endsAt)
+  payoutStatus?: PayoutStatus; // set once VERIFIED
 }
 
 export interface PostMetrics {
@@ -172,9 +182,10 @@ export interface PostMetrics {
   durationSec: number;
   engagementRatio: number | null; // null when views is null or 0; uses comments only when likes are hidden
   fraudSuspected: boolean;
+  measuredAt?: IsoDateTime; // when the numbers were scraped; absent for a raw upload
 }
 
-// Decision: any FAILED → REJECTED; otherwise any ERROR → NEEDS_REVIEW; otherwise VERIFIED.
+// Decision: any FAILED → REJECTED; otherwise any ERROR → NEEDS_REVIEW; otherwise any WAITING → AWAITING_METRICS; otherwise VERIFIED.
 export interface AuditScorecard {
   submissionId: string;
   campaignId: string;
@@ -192,7 +203,7 @@ export interface AuditScorecard {
   auditedFrames: AuditedFrame[];
   avgLogoAreaPct: number;
   emvEur: Eur; // views/1000 × CPM (€6 TikTok, €9 Instagram) + likes × €0.10 + comments × €1.00
-  payoutGrossEur: Eur; // taken from escrow; 0 unless VERIFIED and budget remained
+  payoutGrossEur: Eur; // taken from escrow; 0 unless VERIFIED and paid (see Submission.payoutStatus)
   feeEur: Eur; // platform commission, charged only on a released payout
   payoutReleasedEur: Eur; // net to the influencer = payoutGrossEur − feeEur
   auditCostUsd: number;
@@ -244,7 +255,7 @@ export interface OrganicLead {
 }
 
 // Simulated held-funds ledger (Pillar II). One row per money movement; shown in the UI transactions table.
-// LOCK: budget paid by the brand and held when the campaign is created.
+// LOCK: budget paid by the brand and held when the campaign is created; a top-up writes another LOCK.
 // RELEASE: net payout to the influencer when a submission is VERIFIED (at most one per submission).
 // FEE: platform commission on that payout, same submission; only charged when a video is accomplished.
 // REFUND: unused budget returned to the brand when the campaign closes (no fee on it).

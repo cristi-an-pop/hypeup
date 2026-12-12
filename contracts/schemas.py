@@ -41,15 +41,19 @@ def to_cents(value: Decimal) -> Decimal:
 
 AccountRole = Literal["BRAND", "INFLUENCER"]
 # NEEDS_REVIEW: no rule failed but at least one could not be checked (provider error); a person decides.
-AuditStatus = Literal["PENDING", "AUDITING", "VERIFIED", "REJECTED", "NEEDS_REVIEW"]
+# AWAITING_METRICS: content rules passed; views are re-checked daily until they reach minViews or Submission.metricsDeadline.
+AuditStatus = Literal["PENDING", "AUDITING", "AWAITING_METRICS", "VERIFIED", "REJECTED", "NEEDS_REVIEW"]
 # MUSIC_ONLY_FALLBACK: no speech found; spoken rules use the caption where allowed (see Pillar II doc).
 PipelineMode = Literal["TRANSCRIPT_TARGETED", "MUSIC_ONLY_FALLBACK"]
 OfferStatus = Literal["PENDING", "ACCEPTED", "DECLINED"]
 CampaignStatus = Literal["OPEN", "CLOSED"]
 SocialPlatform = Literal["TIKTOK", "INSTAGRAM"]
 LedgerEntryType = Literal["LOCK", "FEE", "RELEASE", "REFUND"]
+# Payment state of a VERIFIED submission. AWAITING_BUDGET: passed but the budget is used up; paid after the brand tops up.
+PayoutStatus = Literal["PAID", "AWAITING_BUDGET", "LIMIT_REACHED"]
 # SKIPPED: rule not required by the brand or not applicable (e.g. no public post yet). ERROR: check could not run.
-RuleResult = Literal["PASSED", "FAILED", "SKIPPED", "ERROR"]
+# WAITING: metrics rule only; views below minViews for now, re-checked until the deadline, then PASSED or FAILED.
+RuleResult = Literal["PASSED", "FAILED", "SKIPPED", "ERROR", "WAITING"]
 Sentiment = Literal["POSITIVE", "NEUTRAL", "NEGATIVE"]
 
 # Pillar I
@@ -144,22 +148,26 @@ class Campaign(BaseModel):
     targetAudience: Optional[str] = None
     tags: List[Tag]
     status: CampaignStatus = "OPEN"
-    budgetEur: Eur  # = maxVideos x payoutPerVideoEur, paid by the brand; fee comes out of each payout
-    escrowRemainingEur: Eur  # 0..budgetEur
+    budgetEur: Eur  # everything the brand paid in: maxVideos x payoutPerVideoEur at creation, plus top-ups
+    escrowRemainingEur: Eur  # 0..budgetEur, not yet paid out
+    committedEur: Eur = Decimal("0")  # held for PENDING/ACCEPTED offers not yet paid; free = escrowRemaining - committed
     maxVideos: Annotated[int, Field(ge=1)]
     maxVideosPerInfluencer: Annotated[int, Field(ge=1)] = 1  # enforced when a submission is VERIFIED
     payoutPerVideoEur: Annotated[Eur, Field(gt=0)]  # gross price per video, before the platform fee
     rules: CampaignRules
     createdAt: IsoDateTime
+    endsAt: IsoDateTime  # no new submissions or offers after it; then CLOSED and unused budget refunded
 
     _tags = field_validator("tags")(lambda cls, v: _unique(v, "tags"))
 
     @model_validator(mode="after")
     def _money(self):
-        if self.budgetEur != self.maxVideos * self.payoutPerVideoEur:
-            raise ValueError("budgetEur must equal maxVideos x payoutPerVideoEur")
         if self.escrowRemainingEur > self.budgetEur:
             raise ValueError("escrowRemainingEur cannot exceed budgetEur")
+        if self.committedEur > self.escrowRemainingEur:
+            raise ValueError("committedEur cannot exceed escrowRemainingEur")
+        if self.endsAt <= self.createdAt:
+            raise ValueError("endsAt must be after createdAt")
         if self.maxVideosPerInfluencer > self.maxVideos:
             raise ValueError("maxVideosPerInfluencer cannot exceed maxVideos")
         return self
@@ -183,7 +191,11 @@ class Influencer(BaseModel):
 
 
 class BlindOffer(BaseModel):
-    """Brand -> chosen influencer. An accepted offer's price replaces payoutPerVideoEur for submissions that reference it."""
+    """Brand -> chosen influencer. An accepted offer's price replaces payoutPerVideoEur for submissions that reference it.
+
+    Sending it is the brand's approval of the price: refused (BUDGET_EXHAUSTED) if it exceeds the free budget,
+    otherwise added to Campaign.committedEur until it is paid, declined, or the event ends.
+    """
     id: str
     campaignId: str
     influencerId: str
@@ -237,6 +249,16 @@ class Submission(BaseModel):
     caption: str  # checked by rules 1.4, 1.6, 1.7 and 1.9
     submittedAt: IsoDateTime
     status: AuditStatus
+    metricsDeadline: Optional[IsoDateTime] = None  # while AWAITING_METRICS: min(submittedAt + METRICS_RECHECK_MAX_DAYS, endsAt)
+    payoutStatus: Optional[PayoutStatus] = None  # set once VERIFIED
+
+    @model_validator(mode="after")
+    def _states(self):
+        if self.status == "AWAITING_METRICS" and self.metricsDeadline is None:
+            raise ValueError("AWAITING_METRICS needs metricsDeadline")
+        if self.payoutStatus is not None and self.status != "VERIFIED":
+            raise ValueError("payoutStatus is only set on a VERIFIED submission")
+        return self
 
 
 class PostMetrics(BaseModel):
@@ -246,6 +268,7 @@ class PostMetrics(BaseModel):
     durationSec: Annotated[float, Field(ge=0)]
     engagementRatio: Optional[Annotated[float, Field(ge=0)]] = None  # None when views is None or 0
     fraudSuspected: bool
+    measuredAt: Optional[IsoDateTime] = None  # when the numbers were scraped; absent for a raw upload
 
     @field_validator("likes", mode="before")
     @classmethod
@@ -260,11 +283,13 @@ class PostMetrics(BaseModel):
 
 
 def decide_status(results: List[RuleResult]) -> AuditStatus:
-    """Any FAILED -> REJECTED; otherwise any ERROR -> NEEDS_REVIEW; otherwise VERIFIED."""
+    """Any FAILED -> REJECTED; otherwise any ERROR -> NEEDS_REVIEW; otherwise any WAITING -> AWAITING_METRICS; otherwise VERIFIED."""
     if "FAILED" in results:
         return "REJECTED"
     if "ERROR" in results:
         return "NEEDS_REVIEW"
+    if "WAITING" in results:
+        return "AWAITING_METRICS"
     return "VERIFIED"
 
 
@@ -281,10 +306,13 @@ def _check_rule_set(checks: List[RuleCheckResult]) -> None:
         missing = sorted(set(RULE_KEYS) - set(keys))
         dupes = sorted({k for k in keys if keys.count(k) > 1})
         raise ValueError(f"need exactly one result per rule key; missing={missing} duplicates={dupes}")
+    waiting = [c.ruleKey for c in checks if c.result == "WAITING" and c.ruleKey != "metrics_views"]
+    if waiting:
+        raise ValueError(f"only metrics_views can be WAITING, got {waiting}")
 
 
 class AuditScorecard(BaseModel):
-    """Decision: any FAILED -> REJECTED; otherwise any ERROR -> NEEDS_REVIEW; otherwise VERIFIED."""
+    """Decision: any FAILED -> REJECTED; otherwise any ERROR -> NEEDS_REVIEW; otherwise any WAITING -> AWAITING_METRICS; otherwise VERIFIED."""
     submissionId: str
     campaignId: str
     influencerId: str
@@ -301,7 +329,7 @@ class AuditScorecard(BaseModel):
     auditedFrames: List[AuditedFrame]
     avgLogoAreaPct: Pct
     emvEur: Eur
-    payoutGrossEur: Eur  # taken from escrow; 0 unless VERIFIED and budget remained
+    payoutGrossEur: Eur  # taken from escrow; 0 unless VERIFIED and paid (see Submission.payoutStatus)
     feeEur: Eur  # platform commission, charged only on a released payout
     payoutReleasedEur: Eur  # net to the influencer = payoutGrossEur - feeEur
     auditCostUsd: Annotated[float, Field(ge=0)]
@@ -311,7 +339,7 @@ class AuditScorecard(BaseModel):
     @model_validator(mode="after")
     def _consistency(self):
         _check_rule_set(self.ruleChecks)
-        if self.status in ("VERIFIED", "REJECTED", "NEEDS_REVIEW"):
+        if self.status in ("AWAITING_METRICS", "VERIFIED", "REJECTED", "NEEDS_REVIEW"):
             expected = decide_status([c.result for c in self.ruleChecks])
             if self.status != expected:
                 raise ValueError(f"status {self.status} contradicts rule results (expected {expected})")
@@ -385,7 +413,7 @@ class OrganicLead(BaseModel):
 class LedgerEntry(BaseModel):
     """Simulated held-funds ledger row (Pillar II).
 
-    LOCK: budget paid by the brand and held when the campaign is created.
+    LOCK: budget paid by the brand and held when the campaign is created; a top-up writes another LOCK.
     RELEASE: net payout to the influencer when a submission is VERIFIED (at most one per submission).
     FEE: platform commission on that payout, same submission; only charged when a video is accomplished.
     REFUND: unused budget returned to the brand when the campaign closes (no fee on it).

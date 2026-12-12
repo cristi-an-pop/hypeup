@@ -22,7 +22,7 @@ Apify publishes no latency figures. Expect a single-URL run to take tens of seco
 
 - TikTok: (`diggCount` + `commentCount`) / `playCount`.
 - Instagram reel: (`likesCount` + `commentsCount`) / `videoPlayCount`. `likesCount = -1` means likes are hidden: store `null` and use comments only.
-- Views measured minutes after posting are close to zero. For the hackathon the metrics rule is `SKIPPED` without a public post, and re-checking views days later is post-hackathon (see the requirements).
+- Views measured minutes after posting are close to zero. The metrics rule is `SKIPPED` without a public post; with one, views below `minViews` are re-scraped once a day for up to 5 days or until the event ends (about $0.002 per scrape, so ≈ $0.01 per waiting video). See the requirements.
 
 ## Zonal popularity
 

@@ -20,3 +20,4 @@ See [Root Status](../../STATUS.md), [Requirements](../pillar-3-marketplace.md) a
 - [2026-12-12 12:28] [@david] Benchmarks: subscription plus a 5–20% fee is common for self-serve marketplaces; direct offers and held funds are standard; none verifies videos automatically, which is HYPEUP's difference.
 - [2026-12-12 12:28] [@david] Open: the tag list contents, whether a blind offer is prepaid on send or on accept, counter-offers, fee tiers.
 - [2026-12-12 12:30] [@david] Contracts now have `User`, event ownership (`Campaign.brandId`), influencer ids (one profile per platform account), `maxVideosPerInfluencer`, offer prices on payout, and `SuggestedInfluencer`. Routes defined in `contracts/api.md`.
+- [2026-12-12 12:51] [@david] Added `Campaign.endsAt` and `committedEur`, `POST /campaigns/{id}/top-up` and `PATCH /campaigns/{id}`; `POST /offers` returns `409 BUDGET_EXHAUSTED` when the offer exceeds the free budget. See `contracts/api.md`.
