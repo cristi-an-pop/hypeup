@@ -65,6 +65,10 @@
 | `GET /submissions/{id}/scorecard` | same | — | `AuditScorecard` | `404` until the audit finishes. |
 | `POST /submissions/{id}/review` | event's BRAND | `{ approve: boolean }` | `Submission` | Only `NEEDS_REVIEW`: checks that could not run become `PASSED` (then the payout runs) or `FAILED`. `409 NOT_IN_REVIEW` otherwise. |
 | `GET /campaigns/{id}/submissions` | BRAND owner | — | `Submission[]` | |
+| `GET /influencers/me/submissions` | INFLUENCER | — | `Submission[]` | "My videos": every video this influencer sent, to any event, newest first, on any device. `403` for brands. |
+| `GET /campaigns/{id}/results` | BRAND owner | — | `EventResults` | What the event achieved and cost: videos received/paid/rejected/waiting, creators, spent/held/returned, cost per paid video, money not paid for rejected videos (`blockedEur`) and their top failed rules, average check time, views, EMV and EMV per euro (only when views are known), cost per 1,000 views, recordings and clips. Read-only, from stored data. |
+| `GET /brands/me/analytics?days=&campaignId=` | BRAND | — | `BrandAnalytics` | The brand's Analytics page. `days` = 7, 30 or 90 (absent = all time; other values `422`), `campaignId` = one of the brand's events (`404` otherwise). Adds `timeline` (one `TimelinePoint` per day). Budget, held and returned stay current amounts. `totals` (an `EventResults` over all its events, no `campaignId`) and `events` (one `EventResults` per event, newest first). |
+| `GET /influencers/me/analytics?days=&campaignId=` | INFLUENCER | — | `InfluencerAnalytics` | Same filters and `timeline` as the brand page. The influencer's Analytics page: earned (net), videos sent/paid/rejected/waiting, passed but waiting for budget, pass rate, average earned per paid video, top failed rules ("what to fix"), views and EMV of paid videos when known, one row per event. |
 
 On a finished audit the api, in one database transaction:
 1. Stores the scorecard.
