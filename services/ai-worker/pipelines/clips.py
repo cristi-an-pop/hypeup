@@ -19,8 +19,7 @@ from pipelines import reframe, render, sound
 
 logger = logging.getLogger(__name__)
 
-# What we know about a moment before any AI has looked at it. Titles say only that, and there is no hook: a made-up one
-# ("Wait for the crowd drop") would be burned into a video it doesn't fit. The contract needs a reasonTag, so it stays at the
+# What we know about a moment before any AI has looked at it. Titles say only that. The contract needs a reasonTag, so it stays at the
 # default, and the web app hides the badge for these titles.
 _SIGNAL_TITLES: Dict[str, str] = {
     "sound": "Moment",
@@ -62,7 +61,7 @@ async def _spoken_words_with_cost(
         try:
             res = await deepgram_adapter.transcribe_video(video_path=footage_path, language=language)
         except Exception as exc:
-            logger.warning("Clip transcription failed, hooks use the picture only: %s", exc)
+            logger.warning("Clip transcription failed, titles use the picture only: %s", exc)
             return [], 0.0
         while len(_SPEECH_CACHE) >= 8:
             _SPEECH_CACHE.pop(next(iter(_SPEECH_CACHE)))
@@ -218,9 +217,8 @@ async def _watch(
             source_signal="grid",
             signal_strength=1.0,
             trigger_source="GEMINI_WATCH",
-            reason_tag=tag,
+            reason_tag=moment["reasonTag"],
             title=moment["title"].strip() or _signal_title("grid", start),
-            hook_text=moment["hookText"].strip() or None,
             reason=moment["reason"].strip() or None,
         )
         if not any(_overlaps(window, other) for other in windows):
@@ -320,7 +318,6 @@ class CandidateWindow:
     frame_paths: List[Path] = field(default_factory=list)
     reason_tag: ClipReasonTag = "CROWD_PEAK"
     title: str = "Event highlight"
-    hook_text: Optional[str] = None
     reason: Optional[str] = None  # one sentence for the user: why this moment
     heard: Optional[str] = None  # what the sound model recognised, e.g. "Cheering"
     trigger_source: str = ""  # e.g. SPEECH_UTTERANCE, LOUDNESS_DROP, YAMNET_CROWD_PEAK, SCENE_CUT, QUIET_MOMENT
@@ -1235,7 +1232,7 @@ def _resolve_sponsor_logo(sponsor_logo_path_str: Optional[str], brand_name: Opti
 
 
 async def generate_clips(req) -> List[EventClip]:
-    """Handle POST /clips: 2s block-wise multi-signal index, WSC narrative framing, Gemini fusion, 9:16 + hooks."""
+    """Handle POST /clips: 2s block-wise multi-signal index, WSC narrative framing, Gemini fusion, 9:16. No text is put on the video."""
     global _LAST_PIPELINE_DIAGNOSTICS
     t_start = time.perf_counter()
     settings = config.get_settings()
@@ -1458,9 +1455,9 @@ async def generate_clips(req) -> List[EventClip]:
 
             await asyncio.gather(*[_check_logo(c) for c in candidates])
 
-        # 2. Categorical reasonTag + hookText + diversity rank enrichment (never numeric scores)
-        # Without the logo there is nothing to show the sponsor, so don't pay for hooks.
-        describe = req.mode != "SPONSOR" or any(c.has_logo for c in candidates)
+        # 2. Categorical reasonTag + title enrichment (never numeric scores). Sponsor clips are already named after the logo.
+        describe = req.mode != "SPONSOR"
+        words = []
         if describe and not words:
             words, extra_dg_cost = await _spoken_words_with_cost(footage_path, meta.has_audio)
             deepgram_cost_usd += extra_dg_cost
@@ -1506,13 +1503,11 @@ async def generate_clips(req) -> List[EventClip]:
                 info = by_id.get(c.window_id)
                 if not info:
                     continue
-                if not (req.mode == "SPONSOR" and c.has_logo):
-                    c.reason_tag = info.get("reasonTag", c.reason_tag)
-                    c.title = (info.get("title") or c.title).strip() or c.title
-                    ai_reason = (info.get("reason") or "").strip()
-                    if ai_reason:
-                        c.reason = ai_reason
-                c.hook_text = (info.get("hookText") or "").strip() or None
+                c.reason_tag = info.get("reasonTag", c.reason_tag)
+                c.title = (info.get("title") or c.title).strip() or c.title
+                ai_reason = (info.get("reason") or "").strip()
+                if ai_reason:
+                    c.reason = ai_reason
                 rank_val = info.get("selectedRank")
                 c.selected_rank = int(rank_val) if isinstance(rank_val, int) else None
                 c.keep = bool(info.get("keep", True))
@@ -1664,7 +1659,7 @@ async def generate_clips(req) -> List[EventClip]:
         await render.burn_hook_overlay(
             clean_clip_path=clean_path,
             out_path=final_path,
-            hook_text=cand.hook_text,
+            hook_text=None,  # the user adds text later if they want it (/render-clip)
         )
 
         if burn_boxes_live and not settings.mock_ai and settings.gemini_api_key:
@@ -1710,8 +1705,7 @@ async def generate_clips(req) -> List[EventClip]:
                 reasonTag=cand.reason_tag,
                 startSec=cand.start_sec,
                 endSec=cand.end_sec,
-                hookText=cand.hook_text,
-                reason=_clamp_reason(cand.reason or _signal_reason(cand)),
+                reason=cand.reason or _clamp_reason(_signal_reason(cand)),
                 aspectRatio=aspect,
                 reframe=plan.method,
                 clipUrl=config.to_media_url(final_path),

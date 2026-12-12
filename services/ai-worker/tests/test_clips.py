@@ -233,7 +233,7 @@ def _clips_request(mode: str, footage_id: str) -> dict:
     }
 
 
-def test_clips_without_ai_have_no_made_up_hook(monkeypatch):
+def test_clips_without_ai_have_no_text_and_plain_titles(monkeypatch):
     monkeypatch.setenv("MOCK_AI", "true")
     for mode in ("HIGHLIGHTS", "SPONSOR"):
         clips = TestClient(app).post("/clips", json=_clips_request(mode, f"foot_no_hook_{mode.lower()}")).json()
@@ -241,14 +241,13 @@ def test_clips_without_ai_have_no_made_up_hook(monkeypatch):
         assert all(re.search(r" at \d+:\d\d$", c["title"]) or c["title"].startswith("VOLT logo") for c in clips)
 
 
-def test_hooks_come_from_the_words_spoken_in_each_moment(monkeypatch):
+def test_titles_come_from_the_words_spoken_in_each_moment(monkeypatch):
     """Both paid services are replaced, so this makes no calls."""
     from adapters import deepgram_adapter, gemini_adapter
 
     monkeypatch.setenv("MOCK_AI", "false")
     monkeypatch.setenv("GEMINI_API_KEY", "test")
     monkeypatch.setenv("DEEPGRAM_API_KEY", "test")
-    monkeypatch.setattr(clips_pipeline, "_SPEECH_CACHE", {})
     transcriptions, sent = [], []
 
     async def transcribe(video_path, language="multi", api_key=None):
@@ -258,8 +257,7 @@ def test_hooks_come_from_the_words_spoken_in_each_moment(monkeypatch):
 
     async def classify(candidates, **_):
         sent.extend(candidates)
-        return [{"windowId": c["windowId"], "reasonTag": "ARTIST_SPEECH", "title": "Speech",
-                 "hookText": c["transcript"].split()[1] if i else ""} for i, c in enumerate(candidates)]
+        return [{"windowId": c["windowId"], "reasonTag": "ARTIST_SPEECH", "title": c["transcript"].split()[1]} for c in candidates]
 
     async def no_logo(**_):
         return gemini_adapter.FrameAuditResult([], False, "", "", 0.0, 0, 0)
@@ -279,9 +277,10 @@ def test_hooks_come_from_the_words_spoken_in_each_moment(monkeypatch):
         resp = TestClient(app).post("/clips", json=_clips_request(mode, "foot_spoken"))
         assert resp.status_code == 200, resp.text
         for clip in resp.json():
-            if clip.get("hookText"):
-                assert clip["startSec"] - 0.5 <= int(clip["hookText"][1:]) <= clip["endSec"]
-    assert len(transcriptions) == 1
+            assert clip.get("hookText") is None  # no text on the video unless the user adds it
+            if mode == "HIGHLIGHTS":
+                assert clip["startSec"] - 0.5 <= int(clip["title"][1:]) <= clip["endSec"]
+    assert len(transcriptions) == 1  # Sponsor clips are named after the logo, so they need no transcript
     assert all(c["transcript"] and c["signal"] and "sound" in c for c in sent)
 
 
@@ -338,7 +337,7 @@ def _watching(monkeypatch, moments):
 
 
 def test_gemini_picks_the_moments_and_says_why(monkeypatch):
-    moment = {"reasonTag": "HUMAN_CONNECTION", "title": "The hug", "hookText": "", "reason": "Two friends meet again."}
+    moment = {"reasonTag": "HUMAN_CONNECTION", "title": "The hug", "reason": "Two friends meet again."}
     sent = _watching(monkeypatch, [{**moment, "startSec": 20.0, "endSec": 23.0}, {**moment, "startSec": 21.0, "endSec": 30.0},
                                    {**moment, "startSec": 30.0, "endSec": 47.9}])
     clips = TestClient(app).post("/clips", json=_clips_request("HIGHLIGHTS", "foot_watched")).json()

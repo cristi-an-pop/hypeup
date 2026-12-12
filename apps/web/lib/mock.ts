@@ -256,15 +256,15 @@ export class MockApi implements Api {
     return this.change(db => {
       const { campaignId } = find(db.footage, footageId, "footage");
       // Cut from the rehearsal video in advance. The logo is on screen once, so Sponsor mode has one clip.
-      const cuts: [file: string, tag: EventClip["reasonTag"], title: string, startSec: number, hook: string, reason: string][] = mode === "SPONSOR"
-        ? [["sponsor-1", "SPONSOR_VISIBLE", "VOLT on the stage screen", 18.5, "Spot the VOLT sign ⚡", "The VOLT logo is on screen."]]
+      const cuts: [file: string, tag: EventClip["reasonTag"], title: string, startSec: number, reason: string][] = mode === "SPONSOR"
+        ? [["sponsor-1", "SPONSOR_VISIBLE", "VOLT on the stage screen", 18.5, "The VOLT logo is on screen."]]
         : [
-          ["highlight-1", "CROWD_PEAK", "The loudest moment", 18.5, "Wait for it…", "The sound is at its loudest here."],
-          ["highlight-2", "CHORUS_DROP", "The first drop", 6, "This is where it starts", "The music drops for the first time."],
-          ["highlight-3", "ARTIST_MOMENT", "The closing moment", 36, "You had to be there", "The show reaches its closing moment."],
+          ["highlight-1", "CROWD_PEAK", "The loudest moment", 18.5, "The sound is at its loudest here."],
+          ["highlight-2", "CHORUS_DROP", "The first drop", 6, "The music drops for the first time."],
+          ["highlight-3", "ARTIST_MOMENT", "The closing moment", 36, "The show reaches its closing moment."],
         ];
-      const clips = cuts.map(([file, reasonTag, title, startSec, hookText, reason]): EventClip => ({
-        id: newId("clip"), campaignId, footageId, title, mode, reasonTag, startSec, endSec: startSec + 12, hookText, reason,
+      const clips = cuts.map(([file, reasonTag, title, startSec, reason]): EventClip => ({
+        id: newId("clip"), campaignId, footageId, title, mode, reasonTag, startSec, endSec: startSec + 12, reason,
         aspectRatio: "9:16", reframe: mode === "SPONSOR" ? "LOGO_AWARE_CROP" : "FIT_BLUR_PAD", clipUrl: `/demo/${file}.mp4`,
       }));
       db.clips.push(...clips);
