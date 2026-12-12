@@ -83,3 +83,31 @@ test("a video waits for views, then for budget, and a top-up pays the oldest fir
   await api.topUp("cmp_campus_volt", 80);
   assert.equal((await api.submission("sub_maria")).payoutStatus, "PAID");
 });
+
+test("the brand decides a video that needs review, once", async () => {
+  const approved = demo().api;
+  await approved.topUp("cmp_campus_volt", 80); // pays sub_vlad, who waited first
+  await approved.topUp("cmp_campus_volt", 80);
+  await approved.review("sub_elena", true);
+  assert.equal((await approved.submission("sub_elena")).payoutStatus, "PAID");
+  await assert.rejects(approved.review("sub_elena", false), { code: "NOT_IN_REVIEW" });
+
+  const { api: rejected, as } = demo();
+  const before = (await rejected.ledger("cmp_campus_volt")).length;
+  await rejected.review("sub_elena", false);
+  assert.equal((await rejected.submission("sub_elena")).status, "REJECTED");
+  assert.equal((await rejected.ledger("cmp_campus_volt")).length, before);
+  as("elena");
+  await assert.rejects(rejected.review("sub_elena", true), { code: "FORBIDDEN" });
+});
+
+test("a brand withdraws an unanswered offer and gets the money back", async () => {
+  const { api, as } = demo();
+  const { id } = await api.createCampaign(file, event);
+  const offer = await api.sendOffer({ campaignId: id, influencerId: "inf_andrei_tiktok", offeredPayoutEur: 250, message: "" });
+  await api.withdrawOffer(offer.id);
+  assert.equal((await api.campaign(id)).committedEur, 0);
+  await assert.rejects(api.withdrawOffer(offer.id), { code: "OFFER_ANSWERED" });
+  as("andrei");
+  await assert.rejects(api.answerOffer(offer.id, "accept"), { code: "OFFER_ANSWERED" });
+});

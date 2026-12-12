@@ -124,7 +124,8 @@ export class MockApi implements Api {
         const local = `${description} ${targetAudience}`.includes(influencer.zone);
         return {
           influencer,
-          score: Math.min(1, cents(shared / Math.max(1, tags.length) * 0.7 + (local ? 0.15 : 0) + Math.min(0.15, influencer.engagementRatio))),
+          // The api's formula: apps/api/hypeup_api/suggestions.py
+          score: cents(shared / Math.max(1, tags.length) * 0.6 + (local ? 0.15 : 0) + Math.min(1, influencer.engagementRatio / 0.1) * 0.25),
           reasons: [`${shared} of ${tags.length} tags`, influencer.zone, `${percent(influencer.engagementRatio)} engagement`],
         };
       }).filter(row => row.influencer.tags.some(tag => tags.includes(tag))).sort((a, b) => b.score - a.score);
@@ -170,6 +171,16 @@ export class MockApi implements Api {
       return offer;
     });
   }
+  withdrawOffer(id: string) {
+    return this.change((db, user) => {
+      const offer = find(db.offers, id, "offer"), campaign = find(db.campaigns, offer.campaignId, "event");
+      if (campaign.brandId !== user.id) throw new ApiError(403, "FORBIDDEN", "Only the event’s brand can do this.");
+      if (offer.status !== "PENDING") throw new ApiError(409, "OFFER_ANSWERED", "This offer was already answered.");
+      offer.status = "WITHDRAWN";
+      campaign.committedEur = cents(campaign.committedEur - offer.offeredPayoutEur);
+      return offer;
+    });
+  }
 
   async submit(video: File, data: NewSubmission) {
     const duration = await videoLength(video);
@@ -210,6 +221,21 @@ export class MockApi implements Api {
       this.pay(db, row);
       return row;
     }, 900);
+  }
+
+  review(id: string, approve: boolean) {
+    return this.change((db, user) => {
+      const row = find(db.submissions, id, "video");
+      if (find(db.campaigns, row.campaignId, "event").brandId !== user.id) throw new ApiError(403, "FORBIDDEN", "Only the event’s brand can do this.");
+      if (row.status !== "NEEDS_REVIEW") throw new ApiError(409, "NOT_IN_REVIEW", "This video doesn’t need a review.");
+      const card = db.scorecards.find(entry => entry.submissionId === id)!;
+      const result: RuleResult = approve ? "PASSED" : "FAILED";
+      card.ruleChecks = card.ruleChecks.map(check => check.result === "ERROR"
+        ? { ...check, result, evidence: `${approve ? "Approved" : "Rejected"} by the brand after manual review (${check.evidence})` } : check);
+      row.status = card.status = approve ? "VERIFIED" : "REJECTED";
+      if (approve) this.pay(db, row);
+      return row;
+    });
   }
 
   ledger(campaignId: string) { return this.query(db => db.ledger.filter(row => row.campaignId === campaignId)); }

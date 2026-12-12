@@ -27,8 +27,9 @@ export function ClipsTab({ event }: { event: Campaign }) {
       setStep("Uploading…");
       const { id } = await api.uploadFootage(event.id, footage);
       setStep("Finding and cutting clips…");
-      await api.makeClips(id, mode);
+      const made = await api.makeClips(id, mode);
       await reload();
+      if (!made.length) throw new Error("Your logo wasn’t found in this video, so there are no sponsor clips.");
     });
   }
   return <div className="stack">
@@ -51,6 +52,9 @@ export function ClipsTab({ event }: { event: Campaign }) {
   </div>;
 }
 
+/** Titles the ai-worker gives when no AI has looked at the clip. Its reason is then only a placeholder. */
+const UNTAGGED = / at \d+:\d\d$/;
+
 export function ClipCard({ clip, editable = false, onChange }: { clip: EventClip; editable?: boolean; onChange?: () => void }) {
   const [hook, setHook] = useState<string>();
   const [showHook, setShowHook] = useState(true);
@@ -64,7 +68,7 @@ export function ClipCard({ clip, editable = false, onChange }: { clip: EventClip
       {isMock && showHook && clip.hookText && <span className="hook">{clip.hookText}</span>}
     </div>
     <div className="stack tight">
-      <div className="row"><Badge tone={clip.reasonTag === "SPONSOR_VISIBLE" ? "good" : "muted"}>{REASON[clip.reasonTag]}</Badge><span className="muted">{clock(clip.startSec)}–{clock(clip.endSec)}</span></div>
+      <div className="row">{!UNTAGGED.test(clip.title) && <Badge tone={clip.reasonTag === "SPONSOR_VISIBLE" ? "good" : "muted"}>{REASON[clip.reasonTag]}</Badge>}<span className="muted">{clock(clip.startSec)}–{clock(clip.endSec)}</span></div>
       <h3>{clip.title}</h3>
     </div>
     {editable ? <form className="stack tight" onSubmit={event => {

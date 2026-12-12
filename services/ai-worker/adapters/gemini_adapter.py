@@ -290,7 +290,7 @@ async def classify_clip_candidates(
 ) -> List[Dict[str, Any]]:
     """Classify candidate clip windows into categorical ClipReasonTag + hookText (never numeric scores).
 
-    Each candidate dict can include: windowId, startSec, endSec, transcript, framePaths (List[str|Path]).
+    Each candidate dict can include: windowId, startSec, endSec, transcript, signal, sound, framePaths (List[str|Path]).
     """
     client, model = _get_client()
     contents: List[Any] = []
@@ -304,7 +304,7 @@ async def classify_clip_candidates(
         start_s = cand.get("startSec", 0)
         end_s = cand.get("endSec", 0)
         transcript = cand.get("transcript", "")
-        contents.append(f"Candidate {win_id} ({start_s}s - {end_s}s). Transcript: {transcript!r}")
+        contents.append(f"Candidate {win_id} ({start_s}s - {end_s}s). Picked because: {cand.get('signal') or 'unknown'}. Sound heard: {cand.get('sound') or 'not clear'}. Transcript: {transcript!r}")
         for fp in cand.get("framePaths", [])[:2]:
             p = Path(fp)
             if p.exists():
@@ -318,7 +318,10 @@ async def classify_clip_candidates(
     contents.append(
         f"{mode_note} For each candidate windowId, return ONE categorical reasonTag from "
         "[CROWD_PEAK, SPONSOR_VISIBLE, CHORUS_DROP, FIREWORKS, ARTIST_SPEECH, ARTIST_MOMENT, HUMAN_CONNECTION, MEME_POTENTIAL], "
-        "a concise title, a punchy 2-6 word opening hookText, and keep=true/false. Do NOT output numeric scores."
+        "a concise title, a punchy 2-6 word opening hookText, and keep=true/false. Do NOT output numeric scores. "
+        "You see still images, a transcript and the kind of sound a sound model heard. Use only what they show or say: never claim a cheering "
+        "crowd, a drop, a chorus, fireworks or an artist unless one of them shows it. The hookText must fit that exact moment. "
+        "Write it in the transcript's language, or in English without speech. If nothing specific can be said, return an empty hookText."
     )
 
     response = await client.aio.models.generate_content(

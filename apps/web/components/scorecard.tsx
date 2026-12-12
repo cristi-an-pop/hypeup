@@ -52,6 +52,7 @@ function Verdict({ submission, card, viewer, onChange }: { submission: Submissio
         <div><h2>{state.label}</h2><p className="muted">{state.hint}</p></div>
       </div>
       {viewer === "BRAND" && submission.status === "AWAITING_METRICS" && <RecheckViews id={submission.id} onDone={onChange} />}
+      {viewer === "BRAND" && submission.status === "NEEDS_REVIEW" && <Review id={submission.id} onDone={onChange} />}
     </div>
     {submission.payoutStatus === "PAID" && card && card.payoutGrossEur > 0 && <div className="payout">
       <div className="figure"><strong>{eur(card.payoutReleasedEur)}</strong><span>{viewer === "BRAND" ? "paid to the influencer" : "added to your wallet"}</span></div>
@@ -64,6 +65,18 @@ export function RecheckViews({ id, onDone }: { id: string; onDone: () => void })
   const { busy, message, run } = useAction();
   return <div className="stack tight">
     <button className="button" disabled={busy} onClick={() => run(async () => { await api.recheckViews(id); onDone(); })}>{busy ? "Checking…" : "Re-check views"}</button>
+    {message && <p className="error" role="alert">{message}</p>}
+  </div>;
+}
+
+function Review({ id, onDone }: { id: string; onDone: () => void }) {
+  const { busy, message, run } = useAction();
+  const decide = (approve: boolean) => run(async () => { await api.review(id, approve); await onDone(); });
+  return <div className="stack tight">
+    <div className="row">
+      <button className="button primary" disabled={busy} onClick={() => decide(true)}>Approve and pay</button>
+      <button className="button" disabled={busy} onClick={() => decide(false)}>Reject</button>
+    </div>
     {message && <p className="error" role="alert">{message}</p>}
   </div>;
 }
@@ -87,7 +100,7 @@ function Evidence({ card }: { card: AuditScorecard }) {
   return <section className="panel stack">
     {card.auditedFrames.length > 0 && <>
       <h2>Frames checked</h2>
-      <div className="frames">{card.auditedFrames.map(frame => <Frame key={frame.timestampSec} frame={frame} />)}</div>
+      <div className="frames">{[...card.auditedFrames].sort((a, b) => +!a.detections.length - +!b.detections.length).map(frame => <Frame key={frame.timestampSec} frame={frame} />)}</div>
     </>}
     {metrics.views !== null && <dl className="figures">
       <div className="figure"><strong>{count(metrics.views)}</strong><span>views</span></div>

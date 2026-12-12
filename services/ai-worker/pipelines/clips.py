@@ -12,20 +12,41 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import config
 from contracts.schemas import AspectRatio, ClipMode, ClipReasonTag, EventClip
-from pipelines import reframe, render
+from pipelines import reframe, render, sound
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_HOOKS: Dict[ClipReasonTag, str] = {
-    "CROWD_PEAK": "Wait for the crowd drop",
-    "SPONSOR_VISIBLE": "Spot the mainstage energy",
-    "CHORUS_DROP": "When the chorus hits live",
-    "FIREWORKS": "Lights up the night sky",
-    "ARTIST_SPEECH": "Listen to what they said",
-    "ARTIST_MOMENT": "Unforgettable stage moment",
-    "HUMAN_CONNECTION": "Pure crowd connection",
-    "MEME_POTENTIAL": "Watch that reaction",
-}
+# What we know about a moment before any AI has looked at it. Titles say only that, and there is no hook: a made-up one
+# ("Wait for the crowd drop") would be burned into a video it doesn't fit. The contract needs a reasonTag, so it stays at the
+# default, and the web app hides the badge for these titles.
+_SIGNAL_TITLES: Dict[str, str] = {"sound": "Moment", "loudness": "Loud moment", "scene": "Scene change", "grid": "Moment"}
+
+
+def _signal_title(source_signal: str, start_sec: float, heard: Optional[str] = None) -> str:
+    return f"{heard or _SIGNAL_TITLES[source_signal]} at {int(start_sec) // 60}:{int(start_sec) % 60:02d}"
+
+
+# Speech of the last few recordings, so HIGHLIGHTS and SPONSOR on the same footage pay for one transcription.
+_SPEECH_CACHE: Dict[Tuple[str, int], List[Any]] = {}
+
+
+async def _spoken_words(footage_path: Path, has_audio: bool) -> List[Any]:
+    """Words with timestamps, or [] when there is no speech to read. Clips still work without it."""
+    if not has_audio or not config.get_settings().deepgram_api_key:
+        return []
+    key = (str(footage_path), footage_path.stat().st_mtime_ns)
+    if key not in _SPEECH_CACHE:
+        from adapters import deepgram_adapter
+
+        try:
+            words = (await deepgram_adapter.transcribe_video(video_path=footage_path, language="multi")).words
+        except Exception as exc:
+            logger.warning("Clip transcription failed, hooks use the picture only: %s", exc)
+            return []
+        while len(_SPEECH_CACHE) >= 8:
+            _SPEECH_CACHE.pop(next(iter(_SPEECH_CACHE)))
+        _SPEECH_CACHE[key] = words
+    return _SPEECH_CACHE[key]
 
 
 @dataclass(frozen=True)
@@ -42,12 +63,13 @@ class CandidateWindow:
     window_id: str
     start_sec: float
     end_sec: float
-    source_signal: str  # "loudness" | "scene" | "grid"
+    source_signal: str  # "sound" | "loudness" | "scene" | "grid"
     signal_strength: float
     frame_path: Optional[Path] = None
     reason_tag: ClipReasonTag = "CROWD_PEAK"
     title: str = "Event highlight"
     hook_text: Optional[str] = None
+    heard: Optional[str] = None  # what the sound model recognised, e.g. "Cheering"
     has_logo: bool = False
     logo_box: Optional[Tuple[int, int, int, int]] = None
     extra_tags: List[str] = field(default_factory=list)
@@ -114,7 +136,7 @@ def detect_loudness_peaks_sync(footage_path: Path, has_audio: bool) -> List[Tupl
             "-i",
             str(footage_path),
             "-af",
-            "ebur128=framelog=verbose",
+            "ebur128=framelog=info",  # at "verbose" FFmpeg prints no readings
             "-f",
             "null",
             "-",
@@ -203,8 +225,9 @@ def build_candidate_windows(
     scene_changes: List[Tuple[float, float]],
     clip_len: float = 10.0,
     max_clips: int = 3,
+    sound_moments: Optional[List[Tuple[float, float]]] = None,
 ) -> List[CandidateWindow]:
-    """Combine loudness peaks, scene changes, and full-video coverage grid into 6-8 candidates.
+    """Combine recognised sounds (cheering, applause...), loudness peaks, scene changes, and full-video coverage grid into 6-8 candidates.
 
     When 7.0 <= duration_sec <= 15.0 and max_clips == 1 (e.g. live phrase cuts),
     preserve the full [0.0, duration_sec] window uncut.
@@ -222,31 +245,31 @@ def build_candidate_windows(
                 source_signal="grid",
                 signal_strength=1.0,
                 reason_tag="ARTIST_SPEECH",
-                title=f"Event moment (0s-{int(end)}s)",
-                hook_text=_DEFAULT_HOOKS["ARTIST_SPEECH"],
+                title=_signal_title("grid", 0.0),
             )
         ]
 
     target_len = max(7.0, min(15.0, clip_len))
-    raw_points: List[Tuple[float, str, float, ClipReasonTag]] = []
+    raw_points: List[Tuple[float, str, float]] = []
 
-    for idx, (t_sec, lufs) in enumerate(loudness_peaks[:4]):
-        tag: ClipReasonTag = "CROWD_PEAK" if idx % 2 == 0 else "CHORUS_DROP"
-        raw_points.append((t_sec, "loudness", max(0.1, lufs + 60.0), tag))
+    for t_sec, strength in sound_moments or []:
+        raw_points.append((t_sec, "sound", strength))
 
-    for idx, (t_sec, score) in enumerate(scene_changes[:4]):
-        tag = "FIREWORKS" if idx % 2 == 0 else "ARTIST_MOMENT"
-        raw_points.append((t_sec + 1.5, "scene", score, tag))
+    for t_sec, lufs in loudness_peaks[:4]:
+        raw_points.append((t_sec, "loudness", max(0.1, lufs + 60.0)))
+
+    for t_sec, score in scene_changes[:4]:
+        raw_points.append((t_sec + 1.5, "scene", score))
 
     # Full-footage evenly spaced scan points (guarantees coverage across the entire timeline)
     grid_count = max(4, min(8, int(duration_sec // 6) or 4))
     step = duration_sec / grid_count
     for i in range(grid_count):
         mid = (i + 0.5) * step
-        raw_points.append((mid, "grid", 1.0, "CROWD_PEAK" if i % 2 == 0 else "CHORUS_DROP"))
+        raw_points.append((mid, "grid", 1.0))
 
     candidates: List[CandidateWindow] = []
-    for t_sec, source, strength, default_tag in raw_points:
+    for t_sec, source, strength in raw_points:
         s, e = _clamp_window(t_sec, target_len, duration_sec)
         mid = (s + e) / 2.0
         if any(abs(mid - (c.start_sec + c.end_sec) / 2.0) < 4.5 for c in candidates):
@@ -259,9 +282,7 @@ def build_candidate_windows(
                 end_sec=e,
                 source_signal=source,
                 signal_strength=strength,
-                reason_tag=default_tag,
-                title=f"Event moment ({int(s)}s-{int(e)}s)",
-                hook_text=_DEFAULT_HOOKS[default_tag],
+                title=_signal_title(source, s),
             )
         )
         if len(candidates) >= 8:
@@ -314,7 +335,7 @@ def select_non_overlapping(
     else:
         ordered = sorted(
             candidates,
-            key=lambda c: (1 if c.source_signal != "grid" else 0, c.signal_strength),
+            key=lambda c: (1 if c.heard in sound.SPECIAL else 0, 1 if c.source_signal != "grid" else 0, c.signal_strength),
             reverse=True,
         )
 
@@ -339,9 +360,8 @@ def select_non_overlapping(
             end_sec=round(end, 2),
             source_signal="grid",
             signal_strength=0.5,
-            reason_tag="SPONSOR_VISIBLE" if (mode == "SPONSOR" and len(chosen) == 0) else "CROWD_PEAK",
-            title=f"Event moment ({int(cursor)}s-{int(end)}s)",
-            hook_text=_DEFAULT_HOOKS["SPONSOR_VISIBLE" if mode == "SPONSOR" else "CROWD_PEAK"],
+            reason_tag="CROWD_PEAK",
+            title=_signal_title("grid", cursor),
         )
         if not any(_overlaps(backfill, existing) for existing in chosen):
             chosen.append(backfill)
@@ -365,9 +385,10 @@ async def generate_clips(req) -> List[EventClip]:
     footage_path = config.resolve_media_path(req.footagePath)
     meta = await asyncio.to_thread(probe_footage_sync, footage_path)
 
-    loudness_peaks, scene_changes = await asyncio.gather(
+    loudness_peaks, scene_changes, heard = await asyncio.gather(
         asyncio.to_thread(detect_loudness_peaks_sync, footage_path, meta.has_audio),
         asyncio.to_thread(detect_scene_changes_sync, footage_path),
+        asyncio.to_thread(sound.listen, footage_path) if meta.has_audio else asyncio.sleep(0, []),
     )
 
     candidates = build_candidate_windows(
@@ -375,7 +396,13 @@ async def generate_clips(req) -> List[EventClip]:
         loudness_peaks=loudness_peaks,
         scene_changes=scene_changes,
         max_clips=req.maxClips,
+        sound_moments=sound.special_moments(heard),
     )
+    for cand in candidates:
+        cand.heard = sound.main_sound(heard, cand.start_sec, cand.end_sec)
+        cand.title = _signal_title(cand.source_signal, cand.start_sec, cand.heard)
+        if cand.heard == "Fireworks":
+            cand.reason_tag = "FIREWORKS"
 
     work_dir = settings.uploads_dir / "clips" / "_work" / req.footage.id
     for idx, cand in enumerate(candidates):
@@ -392,8 +419,7 @@ async def generate_clips(req) -> List[EventClip]:
         # Deterministic mock enrichment (MOCK_AI=true only)
         if req.mode == "SPONSOR" and candidates:
             candidates[0].reason_tag = "SPONSOR_VISIBLE"
-            candidates[0].title = f"{brand_name} stage highlight"
-            candidates[0].hook_text = f"{brand_name} lights up the crowd"
+            candidates[0].title = f"{brand_name} logo (test mode)"
             # Known demo banner region for deterministic offline mock validation
             candidates[0].has_logo = True
             candidates[0].logo_box = (541, 14, 715, 237)
@@ -424,20 +450,22 @@ async def generate_clips(req) -> List[EventClip]:
                             cand.logo_box = best_box.box2d
                             cand.reason_tag = "SPONSOR_VISIBLE"
                             cand.title = f"{brand_name} sponsor spotlight"
-                            cand.hook_text = f"Spot {brand_name} live on stage"
                     except Exception as exc:
                         logger.warning("Sponsor frame scan failed on %s: %s", cand.window_id, exc)
 
             await asyncio.gather(*[_check_logo(c) for c in candidates])
 
         # 2. Categorical reasonTag + hookText enrichment (never numeric scores)
+        words = await _spoken_words(footage_path, meta.has_audio)
         try:
             payload = [
                 {
                     "windowId": c.window_id,
                     "startSec": c.start_sec,
                     "endSec": c.end_sec,
-                    "transcript": "",
+                    "transcript": " ".join(w.word for w in words if w.end > c.start_sec and w.start < c.end_sec),
+                    "signal": _SIGNAL_TITLES[c.source_signal],
+                    "sound": c.heard,
                     "framePaths": [str(c.frame_path)] if c.frame_path else [],
                 }
                 for c in candidates
@@ -456,9 +484,7 @@ async def generate_clips(req) -> List[EventClip]:
                 if not (req.mode == "SPONSOR" and c.has_logo):
                     c.reason_tag = info.get("reasonTag", c.reason_tag)
                     c.title = (info.get("title") or c.title).strip() or c.title
-                hook = (info.get("hookText") or "").strip()
-                if hook:
-                    c.hook_text = hook
+                c.hook_text = (info.get("hookText") or "").strip() or None
         except Exception as exc:
             logger.warning("Gemini classify_clip_candidates failed, using signal-only tags: %s", exc)
 

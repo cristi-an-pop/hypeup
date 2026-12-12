@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { Campaign } from "@contracts/types";
+import type { Campaign, ClipMode } from "@contracts/types";
 import { isMock } from "@/lib/api";
 import { clock } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
-import { isActive, tiktokLive, useCamera, type LiveStatus } from "@/lib/live";
+import { isActive, tiktokLive, useCamera, type LiveStatus, type Wanted } from "@/lib/live";
 
 type Source = "TIKTOK" | "CAMERA";
 
@@ -13,23 +13,29 @@ type Source = "TIKTOK" | "CAMERA";
 export function LivePanel({ event }: { event: Campaign }) {
   const [source, setSource] = useState<Source>(isMock ? "CAMERA" : "TIKTOK");
   const [allowed, setAllowed] = useState(false);
+  const [modes, setModes] = useState<ClipMode[]>(["HIGHLIGHTS"]);
+  const [listen, setListen] = useState(false);
   const [phrase, setPhrase] = useState("");
   const { busy, message, run } = useAction();
   const camera = useCamera(event.id);
   const { data: tiktok, reload } = useLoad(() => isMock ? Promise.resolve(null) : tiktokLive.status(event.id), event.id, isMock ? 0 : 2000);
   const active = isActive(camera.status) ? "CAMERA" : isActive(tiktok) ? "TIKTOK" : null;
 
+  const toggle = (mode: ClipMode) => setModes(old => old.includes(mode) ? old.filter(item => item !== mode) : [...old, mode]);
   function connect(submit: FormEvent<HTMLFormElement>) {
     submit.preventDefault();
     const form = new FormData(submit.currentTarget);
-    const said = String(form.get("phrase") ?? "").trim();
-    setPhrase(said);
-    if (source === "CAMERA") { camera.start(said); return; }
-    run(async () => { await tiktokLive.start(event.id, String(form.get("link")).trim(), said); await reload(); });
+    const wanted: Wanted = { modes, phrase: listen ? phrase.trim() : "" };
+    run(async () => {
+      if (!modes.length && !listen) throw new Error("Choose at least one thing to clip.");
+      if (source === "CAMERA") { camera.start(wanted); return; }
+      await tiktokLive.start(event.id, String(form.get("link")).trim(), wanted);
+      await reload();
+    });
   }
 
-  if (active === "CAMERA") return <LiveNow status={camera.status!} name="your camera" stream={camera.stream} phrase={phrase} onStop={camera.stop} />;
-  if (active === "TIKTOK") return <LiveNow status={tiktok!} name={tiktok!.link?.match(/@[\w.-]+/)?.[0] ?? "TikTok"} busy={busy} message={message} phrase={phrase}
+  if (active === "CAMERA") return <LiveNow status={camera.status!} name="your camera" stream={camera.stream} phrase={listen ? phrase : ""} onStop={camera.stop} />;
+  if (active === "TIKTOK") return <LiveNow status={tiktok!} name={tiktok!.link?.match(/@[\w.-]+/)?.[0] ?? "TikTok"} busy={busy} message={message} phrase={listen ? phrase : ""}
     onStop={() => run(async () => { await tiktokLive.stop(event.id); await reload(); })} />;
 
   const last = source === "CAMERA" ? camera.status : tiktok;
@@ -45,9 +51,16 @@ export function LivePanel({ event }: { event: Campaign }) {
       <label>Link to the live<input type="url" name="link" required placeholder="https://www.tiktok.com/@you/live" pattern="https://(www\.)?tiktok\.com/@[\w.\-]+/live/?(\?.*)?" title="A link like https://www.tiktok.com/@you/live" /></label>
       <label className="check"><input type="checkbox" required checked={allowed} onChange={change => setAllowed(change.target.checked)} />This is my live, or its owner agreed to the recording</label>
     </>}
-    {!isMock && <label><span>Clip when someone says <small>optional, in Romanian</small></span>
-      <input name="phrase" defaultValue={phrase} minLength={3} maxLength={120} placeholder="energie toată noaptea" />
-      <small>Only those moments become clips. The sound goes to Deepgram to find the phrase. Leave it empty to clip the loudest moments.</small></label>}
+    <fieldset>
+      <legend>What to clip</legend>
+      <div className="choice">
+        <label><input type="checkbox" checked={modes.includes("HIGHLIGHTS")} onChange={() => toggle("HIGHLIGHTS")} />Highlights<small>The moments people will share</small></label>
+        <label><input type="checkbox" checked={modes.includes("SPONSOR")} onChange={() => toggle("SPONSOR")} />Sponsor<small>Moments where your logo is on screen</small></label>
+        {!isMock && <label><input type="checkbox" checked={listen} onChange={change => setListen(change.target.checked)} />A phrase<small>When someone says it, in Romanian</small></label>}
+      </div>
+    </fieldset>
+    {listen && <label>Phrase<input value={phrase} onChange={change => setPhrase(change.target.value)} required minLength={3} maxLength={120} placeholder="energie toată noaptea" />
+      <small>The sound goes to Deepgram to find the phrase.</small></label>}
     <div className="row">
       <button className="button primary" disabled={busy}>{busy ? "Connecting…" : source === "CAMERA" ? "Start camera" : "Connect live"}</button>
       <span className="muted">{source === "CAMERA" ? "Keep this page open while you film. Clips come every 30 seconds." : "Clips come about every 30 seconds, for up to 30 minutes."}</span>

@@ -97,7 +97,7 @@ function Videos({ event, rows, names, onChange }: { event: Campaign; rows: Submi
   </section>;
 }
 
-const OFFER = { PENDING: ["wait", "Waiting for an answer"], ACCEPTED: ["good", "Accepted"], DECLINED: ["muted", "Declined"] } as const;
+const OFFER = { PENDING: ["wait", "Waiting for an answer"], ACCEPTED: ["good", "Accepted"], DECLINED: ["muted", "Declined"], WITHDRAWN: ["muted", "Withdrawn"] } as const;
 
 function Influencers({ event, onChange }: { event: Campaign; onChange: () => void }) {
   const [chosen, setChosen] = useState<Influencer>();
@@ -107,13 +107,16 @@ function Influencers({ event, onChange }: { event: Campaign; onChange: () => voi
   return <section className="panel stack">
     <h2>Suggested for this event</h2>
     {people.length ? <ul className="list">{people.map(row => <Person key={row.influencer.id} row={row} event={event}
-      offer={offers.find(offer => offer.influencerId === row.influencer.id)} onOffer={() => setChosen(row.influencer)} />)}</ul>
+      offer={offers.find(offer => offer.influencerId === row.influencer.id)} onOffer={() => setChosen(row.influencer)} onChange={() => { reloadOffers(); onChange(); }} />)}</ul>
       : <div className="empty"><p>No influencer shares this event’s tags yet.</p></div>}
     {chosen && <OfferDialog event={event} influencer={chosen} onClose={() => setChosen(undefined)} onChange={() => { reloadOffers(); onChange(); }} />}
   </section>;
 }
 
-function Person({ row: { influencer, reasons, score }, event, offer, onOffer }: { row: SuggestedInfluencer; event: Campaign; offer?: BlindOffer; onOffer: () => void }) {
+function Person({ row: { influencer, reasons, score }, event, offer, onOffer, onChange }: {
+  row: SuggestedInfluencer; event: Campaign; offer?: BlindOffer; onOffer: () => void; onChange: () => void;
+}) {
+  const { busy, message, run } = useAction();
   return <li>
     <Avatar influencer={influencer} />
     <div className="main">
@@ -123,7 +126,9 @@ function Person({ row: { influencer, reasons, score }, event, offer, onOffer }: 
     <span className="row">
       <span className="muted">{Math.round(score * 100)}% match</span>
       {offer && <Badge tone={OFFER[offer.status][0]}>{OFFER[offer.status][1]} · {eur(offer.offeredPayoutEur)}</Badge>}
-      {(!offer || offer.status === "DECLINED") && event.status === "OPEN" && <button className="button" onClick={onOffer}>Send offer</button>}
+      {offer?.status === "PENDING" && <button className="button" disabled={busy} onClick={() => run(async () => { await api.withdrawOffer(offer.id); onChange(); })}>{busy ? "Withdrawing…" : "Withdraw"}</button>}
+      {(!offer || offer.status === "DECLINED" || offer.status === "WITHDRAWN") && event.status === "OPEN" && <button className="button" onClick={onOffer}>Send offer</button>}
+      {message && <span className="error" role="alert">{message}</span>}
     </span>
   </li>;
 }
@@ -143,7 +148,7 @@ function OfferDialog({ event, influencer, onClose, onChange }: { event: Campaign
   return <Dialog title={`Offer for ${influencer.handle}`} onClose={onClose}>
     <form className="stack" onSubmit={submit => { submit.preventDefault(); send(); }}>
       <label>Price for the video, €<input type="number" min={1} step="0.01" value={price || ""} onChange={change => { setPrice(change.target.valueAsNumber); clear(); }} required autoFocus />
-        <small>{eur(freeBudget(event))} of the budget is free. The price is set aside until the video is paid or the offer is declined.</small></label>
+        <small>{eur(freeBudget(event))} of the budget is free. The price is set aside until the video is paid, or the offer is declined or withdrawn.</small></label>
       <label>Message<textarea rows={3} value={text} onChange={change => setText(change.target.value)} maxLength={1000} required /></label>
       {short && gap ? <div className="notice" role="alert">
         <span><strong>Budget used up</strong>{eur(short.free)} left, this needs {eur(short.needed)}.</span>

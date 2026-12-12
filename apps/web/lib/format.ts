@@ -64,7 +64,9 @@ export function submissionState(row: Submission, viewer: "BRAND" | "INFLUENCER")
       label: "Waiting for views", tone: "wait",
       hint: `The content passed. Views are checked again until ${row.metricsDeadline ? moment(row.metricsDeadline) : "the deadline"}.`,
     };
-    case "NEEDS_REVIEW": return { label: "Needs review", tone: "wait", hint: "Nothing failed, but at least one rule couldn’t be checked. No money has moved." };
+    case "NEEDS_REVIEW": return { label: "Needs review", tone: "wait", hint: brand
+      ? "Nothing failed, but at least one rule couldn’t be checked. Watch the video, then decide. You can’t change it later."
+      : "Nothing failed, but at least one rule couldn’t be checked. The brand will watch your video and decide." };
     case "REJECTED": return { label: "Not approved", tone: "bad", hint: brand ? "At least one rule failed, so the budget stays held." : "Fix the failed rules below, then send a new video." };
     case "VERIFIED":
       if (row.payoutStatus === "AWAITING_BUDGET") return { label: "Passed, not paid yet", tone: "wait", hint: brand ? "This video passed but the budget is used up. Top up to pay it." : "Your video passed. You’re paid as soon as the brand adds budget." };

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -220,3 +221,85 @@ def test_clips_short_phrase_window_preserved_uncut(monkeypatch, tmp_path):
     assert len(clips) == 1
     assert clips[0].startSec == 0.0
     assert clips[0].endSec == actual_dur
+
+
+def _clips_request(mode: str, footage_id: str) -> dict:
+    return {
+        "footage": {"id": footage_id, "campaignId": "camp_volt", "videoUrl": "/media/demo/festival-fixture.mp4",
+                    "durationSec": 48.0, "uploadedAt": "2026-12-12T15:50:00Z"},
+        "footagePath": "uploads/demo/festival-fixture.mp4", "mode": mode, "aspectRatio": "9:16", "maxClips": 3, "brandName": "VOLT",
+    }
+
+
+def test_clips_without_ai_have_no_made_up_hook(monkeypatch):
+    monkeypatch.setenv("MOCK_AI", "true")
+    for mode in ("HIGHLIGHTS", "SPONSOR"):
+        clips = TestClient(app).post("/clips", json=_clips_request(mode, f"foot_no_hook_{mode.lower()}")).json()
+        assert clips and all(c.get("hookText") is None for c in clips)
+        assert all(re.search(r" at \d+:\d\d$", c["title"]) or c["title"].startswith("VOLT logo") for c in clips)
+
+
+def test_hooks_come_from_the_words_spoken_in_each_moment(monkeypatch):
+    """Both paid services are replaced, so this makes no calls."""
+    from adapters import deepgram_adapter, gemini_adapter
+
+    monkeypatch.setenv("MOCK_AI", "false")
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "test")
+    monkeypatch.setattr(clips_pipeline, "_SPEECH_CACHE", {})
+    transcriptions, sent = [], []
+
+    async def transcribe(video_path, language="multi", api_key=None):
+        transcriptions.append(video_path)
+        words = [deepgram_adapter.TranscriptWord(f"w{second}", second, second + 0.5, 1.0) for second in range(48)]
+        return deepgram_adapter.TranscriptResult("", words, 48.0, 0.0, True, language)
+
+    async def classify(candidates, **_):
+        sent.extend(candidates)
+        return [{"windowId": c["windowId"], "reasonTag": "ARTIST_SPEECH", "title": "Speech",
+                 "hookText": c["transcript"].split()[1] if i else ""} for i, c in enumerate(candidates)]
+
+    async def no_logo(**_):
+        return gemini_adapter.FrameAuditResult([], False, "", "", 0.0, 0, 0)
+
+    monkeypatch.setattr(deepgram_adapter, "transcribe_video", transcribe)
+    monkeypatch.setattr(gemini_adapter, "classify_clip_candidates", classify)
+    monkeypatch.setattr(gemini_adapter, "audit_single_frame", no_logo)
+    for mode in ("HIGHLIGHTS", "SPONSOR"):
+        resp = TestClient(app).post("/clips", json=_clips_request(mode, "foot_spoken"))
+        assert resp.status_code == 200, resp.text
+        for clip in resp.json():
+            if clip.get("hookText"):
+                assert clip["startSec"] - 0.5 <= int(clip["hookText"][1:]) <= clip["endSec"]
+    assert len(transcriptions) == 1  # shared by both modes
+    assert all(c["transcript"] and c["signal"] and "sound" in c for c in sent)
+
+
+def test_loudness_is_measured():
+    assert clips_pipeline.detect_loudness_peaks_sync(FIXTURE_MP4, True)
+
+
+def test_cheering_beats_louder_talking():
+    from pipelines import sound
+
+    quiet = {name: 0.0 for name in (*sound.SPECIAL, *sound.COMMON)}
+    heard = [(s / 2, {**quiet, "Talking": 0.9, "Cheering": 0.8 if 30 <= s / 2 <= 34 else 0.0}) for s in range(96)]
+    assert sound.main_sound(heard, 0, 10) == "Talking"
+    assert sound.main_sound(heard, 27, 37) == "Cheering"
+    assert sound.main_sound([(1.0, quiet)], 0, 10) is None
+    moments = sound.special_moments(heard)
+    assert moments and all(30 <= second <= 34 for second, _ in moments)
+
+    windows = clips_pipeline.build_candidate_windows(48.0, [(8.0, -5.0)], [], sound_moments=moments)
+    for window in windows:
+        window.heard = sound.main_sound(heard, window.start_sec, window.end_sec)
+    best = clips_pipeline.select_non_overlapping(windows, 1, 48.0, "HIGHLIGHTS")[0]
+    assert best.heard == "Cheering"
+
+
+def test_clips_still_work_without_the_sound_model(monkeypatch):
+    from pipelines import sound
+
+    monkeypatch.setattr(sound, "MODEL", Path("missing.tflite"))
+    assert sound.listen(FIXTURE_MP4) == []
+    assert sound.special_moments([]) == [] and sound.main_sound([], 0, 10) is None
