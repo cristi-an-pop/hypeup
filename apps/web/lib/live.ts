@@ -2,12 +2,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ClipMode } from "@contracts/types";
 import { api, readSession } from "./api";
 import { ApiError, errorText } from "./errors";
+import { clock } from "./format";
+import { addJob } from "./processing";
 
 export type LiveState = "connecting" | "recording" | "finishing" | "done" | "failed";
 export type LiveStatus = {
   state: LiveState; startedAt: string; clips: number; failures: number;
   /** Ready-made rehearsal clips, which the api returns when the ai-worker is off. */
   samples: number;
+  /** The part that is being turned into clips right now, e.g. "0:30–1:00". Camera parts are in lib/processing.ts instead. */
+  processing?: string;
   link?: string; problem?: string;
 };
 /** What to look for in the live. Each part is checked for all of it. */
@@ -67,9 +71,11 @@ export function useCamera(event: string) {
       update({ state: "recording", startedAt: new Date().toISOString() });
 
       let uploads = Promise.resolve(), clips = 0, samples = 0, failures = 0;
-      const send = (part: Blob, repeated: number) => {
+      const send = (part: Blob, repeated: number, from: number, to: number) => {
+        const job = addJob(event, `Camera, ${clock(Math.floor(from / 1000))}–${clock(Math.floor(to / 1000))}`, "Waiting for the part before it…");
         // One part at a time, so clips arrive in order.
         uploads = uploads.then(async () => {
+          job.step("Finding clips in it…");
           try {
             if (phrase) {
               const made = await call<{ clips: number; samples: number }>("POST", "/live/phrase", { event, phrase, repeated: String(repeated / 1000) }, part);
@@ -83,6 +89,7 @@ export function useCamera(event: string) {
               update({ clips: clips += made.length - ready, samples: samples += ready });
             }
           } catch (error) { update({ failures: ++failures, problem: errorText(error) }); }
+          finally { job.finish(); }
         });
       };
 
@@ -97,7 +104,7 @@ export function useCamera(event: string) {
           current.ondataavailable = ({ data }) => { if (data.size) chunks.push(data); };
           current.onstop = () => {
             recorders.delete(current);
-            if (Date.now() - from >= SHORTEST_PART_MS) send(new Blob(chunks, { type: "video/mp4" }), repeated);
+            if (Date.now() - from >= SHORTEST_PART_MS) send(new Blob(chunks, { type: "video/mp4" }), repeated, from - began, Date.now() - began);
             if (over && !recorders.size) done();
           };
           recorders.add(current);

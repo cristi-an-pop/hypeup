@@ -78,6 +78,10 @@ def shows_logo(clip):
     return clip["mode"] != "SPONSOR" or clip["reframe"] != "CENTER_CROP"
 
 
+def clock(seconds):
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
 def stop_on_stdin(stop):
     """The web app writes a line to stop. If the web app goes away, the pipe closes and the recording stops too."""
     try:
@@ -140,6 +144,7 @@ class Uploader(threading.Thread):
         repeated = sum(seconds for _, seconds in before)
         label = f"  window {number + 1} ({offset:.0f}-{offset + length:.0f}s)"
         clips = []
+        self.status.set(processing=f"{clock(offset)}–{clock(offset + length)}")
         try:
             if self.modes:
                 video = join([path for path, _ in pending], self.folder / f"window-{number:03d}.mp4")
@@ -160,7 +165,7 @@ class Uploader(threading.Thread):
         real = [clip for clip in clips if not clip["clipUrl"].startswith("/media/demo/")]
         self.offline += len(clips) - len(real)
         self.clips += len(real)
-        self.status.set(clips=self.clips, samples=self.offline)
+        self.status.set(clips=self.clips, samples=self.offline, processing=None)
         self.delays += [now - (offset + clip["startSec"]) for clip in real]
         print(f"{label}: {len(real)} clips ready at {now:.0f}s" + (f", {len(clips) - len(real)} rehearsal clips" if len(real) < len(clips) else ""), flush=True)
         for clip in real:

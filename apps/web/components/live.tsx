@@ -4,13 +4,15 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Campaign, ClipMode } from "@contracts/types";
 import { isMock } from "@/lib/api";
 import { clock } from "@/lib/format";
-import { useAction, useLoad } from "@/lib/hooks";
+import { useAction } from "@/lib/hooks";
 import { isActive, tiktokLive, useCamera, type LiveStatus, type Wanted } from "@/lib/live";
 
 type Source = "TIKTOK" | "CAMERA";
 
 /** Connects a running live to the event. Its clips show up in the list below while it is still on. */
-export function LivePanel({ event }: { event: Campaign }) {
+export function LivePanel({ event, tiktok, reload, processing }: {
+  event: Campaign; tiktok?: LiveStatus | null; reload: () => Promise<void>; processing: boolean;
+}) {
   const [source, setSource] = useState<Source>(isMock ? "CAMERA" : "TIKTOK");
   const [allowed, setAllowed] = useState(false);
   const [modes, setModes] = useState<ClipMode[]>(["HIGHLIGHTS"]);
@@ -18,7 +20,6 @@ export function LivePanel({ event }: { event: Campaign }) {
   const [phrase, setPhrase] = useState("");
   const { busy, message, run } = useAction();
   const camera = useCamera(event.id);
-  const { data: tiktok, reload } = useLoad(() => isMock ? Promise.resolve(null) : tiktokLive.status(event.id), event.id, isMock ? 0 : 2000);
   const active = isActive(camera.status) ? "CAMERA" : isActive(tiktok) ? "TIKTOK" : null;
 
   const toggle = (mode: ClipMode) => setModes(old => old.includes(mode) ? old.filter(item => item !== mode) : [...old, mode]);
@@ -34,8 +35,8 @@ export function LivePanel({ event }: { event: Campaign }) {
     });
   }
 
-  if (active === "CAMERA") return <LiveNow status={camera.status!} name="your camera" stream={camera.stream} phrase={listen ? phrase : ""} onStop={camera.stop} />;
-  if (active === "TIKTOK") return <LiveNow status={tiktok!} name={tiktok!.link?.match(/@[\w.-]+/)?.[0] ?? "TikTok"} busy={busy} message={message} phrase={listen ? phrase : ""}
+  if (active === "CAMERA") return <LiveNow status={camera.status!} name="your camera" stream={camera.stream} processing={processing} phrase={listen ? phrase : ""} onStop={camera.stop} />;
+  if (active === "TIKTOK") return <LiveNow status={tiktok!} name={tiktok!.link?.match(/@[\w.-]+/)?.[0] ?? "TikTok"} busy={busy} message={message} processing={processing} phrase={listen ? phrase : ""}
     onStop={() => run(async () => { await tiktokLive.stop(event.id); await reload(); })} />;
 
   const last = source === "CAMERA" ? camera.status : tiktok;
@@ -89,8 +90,8 @@ function Result({ status }: { status: LiveStatus }) {
 
 const STATE = { connecting: "Connecting to", recording: "Recording", finishing: "Finishing", done: "", failed: "" };
 
-function LiveNow({ status, name, stream, phrase, busy = false, message, onStop }: {
-  status: LiveStatus; name: string; phrase?: string; stream?: MediaStream | null; busy?: boolean; message?: string; onStop: () => void;
+function LiveNow({ status, name, stream, phrase, processing, busy = false, message, onStop }: {
+  status: LiveStatus; name: string; processing: boolean; phrase?: string; stream?: MediaStream | null; busy?: boolean; message?: string; onStop: () => void;
 }) {
   const preview = useRef<HTMLVideoElement>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -107,7 +108,7 @@ function LiveNow({ status, name, stream, phrase, busy = false, message, onStop }
           {!finishing && <div className="figure"><strong>{clock(Math.max(0, Math.floor((now - Date.parse(status.startedAt)) / 1000)))}</strong><span>since it started</span></div>}
           <div className="figure"><strong>{status.clips}</strong><span>{status.clips === 1 ? "clip so far" : "clips so far"}</span></div>
         </div>
-        <p className="muted">{finishing ? "Turning the last part into clips…" : status.clips ? "New clips show up below on their own." : phrase ? "Say it, and the clip shows up below within about a minute."
+        <p className="muted">{finishing ? "Turning the last part into clips…" : processing ? "Looking for clips in the last part, see below." : status.clips ? "New clips show up below on their own." : phrase ? "Say it, and the clip shows up below within about a minute."
           : now - Date.parse(status.startedAt) > 75_000 ? "Nothing has stood out yet. Still watching." : "Clips show up here when something stands out, about a minute after it happens."}</p>
         {phrase && !finishing && <p>Listening for “{phrase}”</p>}
         {status.failures > 0 && <p className="error" role="alert">Part of the live couldn’t be turned into clips. {status.problem}</p>}

@@ -16,8 +16,7 @@ from pipelines import reframe, render, sound
 
 logger = logging.getLogger(__name__)
 
-# What we know about a moment before any AI has looked at it. Titles say only that, and there is no hook: a made-up one
-# ("Wait for the crowd drop") would be burned into a video it doesn't fit. The contract needs a reasonTag, so it stays at the
+# What we know about a moment before any AI has looked at it. Titles say only that. The contract needs a reasonTag, so it stays at the
 # default, and the web app hides the badge for these titles.
 _SIGNAL_TITLES: Dict[str, str] = {"sound": "Moment", "loudness": "Loud moment", "scene": "Scene change", "grid": "Moment"}
 
@@ -26,27 +25,17 @@ def _signal_title(source_signal: str, start_sec: float, heard: Optional[str] = N
     return f"{heard or _SIGNAL_TITLES[source_signal]} at {int(start_sec) // 60}:{int(start_sec) % 60:02d}"
 
 
-# Speech of the last few recordings, so HIGHLIGHTS and SPONSOR on the same footage pay for one transcription.
-_SPEECH_CACHE: Dict[Tuple[str, int], List[Any]] = {}
-
-
 async def _spoken_words(footage_path: Path, has_audio: bool) -> List[Any]:
     """Words with timestamps, or [] when there is no speech to read. Clips still work without it."""
     if not has_audio or not config.get_settings().deepgram_api_key:
         return []
-    key = (str(footage_path), footage_path.stat().st_mtime_ns)
-    if key not in _SPEECH_CACHE:
-        from adapters import deepgram_adapter
+    from adapters import deepgram_adapter
 
-        try:
-            words = (await deepgram_adapter.transcribe_video(video_path=footage_path, language="multi")).words
-        except Exception as exc:
-            logger.warning("Clip transcription failed, hooks use the picture only: %s", exc)
-            return []
-        while len(_SPEECH_CACHE) >= 8:
-            _SPEECH_CACHE.pop(next(iter(_SPEECH_CACHE)))
-        _SPEECH_CACHE[key] = words
-    return _SPEECH_CACHE[key]
+    try:
+        return (await deepgram_adapter.transcribe_video(video_path=footage_path, language="multi")).words
+    except Exception as exc:
+        logger.warning("Clip transcription failed, titles use the picture only: %s", exc)
+        return []
 
 
 # Gemini takes the recording inside the request. Longer ones (about 20 minutes) are cut by sound and scene changes instead.
@@ -147,7 +136,7 @@ async def _watch(footage_path: Path, meta: "FootageMetadata", heard: sound.Heard
         window = CandidateWindow(
             window_id=f"m{idx + 1}", start_sec=start, end_sec=end, source_signal="grid", signal_strength=1.0,
             reason_tag=moment["reasonTag"], title=moment["title"].strip() or _signal_title("grid", start),
-            hook_text=moment["hookText"].strip() or None, reason=moment["reason"].strip() or None,
+            reason=moment["reason"].strip() or None,
         )
         if not any(_overlaps(window, other) for other in windows):
             windows.append(window)
@@ -179,7 +168,6 @@ class CandidateWindow:
     frame_path: Optional[Path] = None
     reason_tag: ClipReasonTag = "CROWD_PEAK"
     title: str = "Event highlight"
-    hook_text: Optional[str] = None
     reason: Optional[str] = None  # one sentence for the user: why this moment
     heard: Optional[str] = None  # what the sound model recognised, e.g. "Cheering"
     has_logo: bool = False
@@ -496,7 +484,7 @@ def _resolve_sponsor_logo(sponsor_logo_path_str: Optional[str], brand_name: Opti
 
 
 async def generate_clips(req) -> List[EventClip]:
-    """Handle POST /clips: detect windows, classify/prioritize with Gemini, reframe to 9:16, burn hooks."""
+    """Handle POST /clips: detect windows, classify/prioritize with Gemini, reframe to 9:16. No text is put on the video."""
     settings = config.get_settings()
     footage_path = config.resolve_media_path(req.footagePath)
     meta = await asyncio.to_thread(probe_footage_sync, footage_path)
@@ -590,9 +578,8 @@ async def generate_clips(req) -> List[EventClip]:
 
             await asyncio.gather(*[_check_logo(c) for c in candidates])
 
-        # 2. Categorical reasonTag + hookText enrichment (never numeric scores)
-        # Without the logo there is nothing to show the sponsor, so don't pay for hooks.
-        describe = req.mode != "SPONSOR" or any(c.has_logo for c in candidates)
+        # 2. Categorical reasonTag + title (never numeric scores). Sponsor clips are already named after the logo.
+        describe = req.mode != "SPONSOR"
         words = await _spoken_words(footage_path, meta.has_audio) if describe else []
         try:
             payload = [
@@ -618,10 +605,8 @@ async def generate_clips(req) -> List[EventClip]:
                 info = by_id.get(c.window_id)
                 if not info:
                     continue
-                if not (req.mode == "SPONSOR" and c.has_logo):
-                    c.reason_tag = info.get("reasonTag", c.reason_tag)
-                    c.title = (info.get("title") or c.title).strip() or c.title
-                c.hook_text = (info.get("hookText") or "").strip() or None
+                c.reason_tag = info.get("reasonTag", c.reason_tag)
+                c.title = (info.get("title") or c.title).strip() or c.title
         except Exception as exc:
             logger.warning("Gemini classify_clip_candidates failed, using signal-only tags: %s", exc)
 
@@ -674,7 +659,7 @@ async def generate_clips(req) -> List[EventClip]:
         await render.burn_hook_overlay(
             clean_clip_path=clean_path,
             out_path=final_path,
-            hook_text=cand.hook_text,
+            hook_text=None,  # the user adds text later if they want it (/render-clip)
         )
 
         out_clips.append(
@@ -687,7 +672,6 @@ async def generate_clips(req) -> List[EventClip]:
                 reasonTag=cand.reason_tag,
                 startSec=cand.start_sec,
                 endSec=cand.end_sec,
-                hookText=cand.hook_text,
                 reason=cand.reason,
                 aspectRatio=aspect,
                 reframe=plan.method,

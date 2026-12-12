@@ -35,7 +35,7 @@ function describe(recording: Recording): LiveStatus {
   }
   return {
     state, link: recording.link, startedAt: recording.startedAt, clips: saved.clips ?? 0, samples: saved.samples ?? 0,
-    failures: saved.failures ?? 0, ...(problem && { problem: friendly(problem) }),
+    failures: saved.failures ?? 0, ...(saved.processing && running(recording) && { processing: saved.processing }), ...(problem && { problem: friendly(problem) }),
   };
 }
 
