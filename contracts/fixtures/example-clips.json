@@ -1,0 +1,42 @@
+[
+  {
+    "id": "clp_sunwave_1",
+    "campaignId": "cmp_sunwave_volt",
+    "footageId": "ftg_sunwave_main",
+    "title": "Highlight 1",
+    "mode": "HIGHLIGHTS",
+    "reasonTag": "CROWD_PEAK",
+    "startSec": 18.5,
+    "endSec": 30.5,
+    "hookText": "Wait for the drop",
+    "aspectRatio": "9:16",
+    "reframe": "SUBJECT_CROP",
+    "clipUrl": "/media/demo/highlight-1.mp4"
+  },
+  {
+    "id": "clp_sunwave_2",
+    "campaignId": "cmp_sunwave_volt",
+    "footageId": "ftg_sunwave_main",
+    "title": "Highlight 2",
+    "mode": "HIGHLIGHTS",
+    "reasonTag": "CHORUS_DROP",
+    "startSec": 6.0,
+    "endSec": 18.0,
+    "aspectRatio": "9:16",
+    "reframe": "CENTER_CROP",
+    "clipUrl": "/media/demo/highlight-2.mp4"
+  },
+  {
+    "id": "clp_sunwave_3",
+    "campaignId": "cmp_sunwave_volt",
+    "footageId": "ftg_sunwave_main",
+    "title": "Highlight 3",
+    "mode": "HIGHLIGHTS",
+    "reasonTag": "FIREWORKS",
+    "startSec": 36.0,
+    "endSec": 48.0,
+    "aspectRatio": "9:16",
+    "reframe": "FIT_BLUR_PAD",
+    "clipUrl": "/media/demo/highlight-3.mp4"
+  }
+]

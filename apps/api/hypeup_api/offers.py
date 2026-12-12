@@ -1,0 +1,100 @@
+"""Blind offers (Pillar III): a brand offers its price to a chosen influencer; the money is set aside on send."""
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Optional
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+
+from contracts.schemas import BlindOffer, User
+
+from . import clock, db
+from .auth import brand_user, current_user, get_store, influencer_user
+from .errors import ApiError, forbidden, not_found
+from .events import owned_campaign
+from .store import Store, new_id
+
+router = APIRouter()
+
+
+class NewOffer(BaseModel):
+    campaignId: str
+    influencerId: str
+    offeredPayoutEur: Decimal = Field(gt=0, max_digits=9, decimal_places=2)
+    message: str = Field(min_length=1, max_length=1000)
+
+
+def budget_error(free_cents: int, needed_cents: int) -> ApiError:
+    return ApiError(409, "BUDGET_EXHAUSTED",
+                    f"€{db.eur(free_cents)} left, this needs €{db.eur(needed_cents)}: top up the budget or lower the price",
+                    {"freeEur": float(db.eur(free_cents)), "neededEur": float(db.eur(needed_cents))})
+
+
+@router.post("/offers", response_model=BlindOffer, status_code=201)
+def send_offer(body: NewOffer, user: User = Depends(brand_user), store: Store = Depends(get_store)) -> BlindOffer:
+    campaign = owned_campaign(store, body.campaignId, user)
+    if campaign.status != "OPEN":
+        raise ApiError(409, "EVENT_CLOSED", "The event is closed")
+    if store.get_influencer(body.influencerId) is None:
+        raise not_found("Influencer")
+    price = db.cents(body.offeredPayoutEur)
+    offer_id = new_id("off")
+    with store.conn() as c, db.transaction(c):
+        if c.execute("SELECT 1 FROM offers WHERE campaign_id = ? AND influencer_id = ? AND status = 'PENDING'",
+                     (campaign.id, body.influencerId)).fetchone():
+            raise ApiError(409, "OFFER_PENDING", "An offer to this influencer is already waiting for an answer")
+        paid = c.execute("SELECT COUNT(*) FROM ledger_entries WHERE type = 'RELEASE' AND campaign_id = ? "
+                         "AND influencer_id = ?", (campaign.id, body.influencerId)).fetchone()[0]
+        if paid >= campaign.maxVideosPerInfluencer:
+            raise ApiError(409, "LIMIT_REACHED", "This influencer was already paid the maximum number of videos here")
+        reserved = c.execute("UPDATE campaigns SET committed_cents = committed_cents + ? WHERE id = ? AND status = 'OPEN' "
+                             "AND escrow_remaining_cents - committed_cents >= ?", (price, campaign.id, price)).rowcount
+        if not reserved:
+            free = c.execute("SELECT escrow_remaining_cents - committed_cents FROM campaigns WHERE id = ?",
+                             (campaign.id,)).fetchone()[0]
+            raise budget_error(free, price)
+        c.execute("INSERT INTO offers VALUES (?, ?, ?, ?, ?, 'PENDING', ?)",
+                  (offer_id, campaign.id, body.influencerId, price, body.message, clock.iso(clock.now())))
+    return store.get_offer(offer_id)
+
+
+@router.get("/offers", response_model=list[BlindOffer])
+def list_offers(campaignId: Optional[str] = None, user: User = Depends(current_user),
+                store: Store = Depends(get_store)) -> list[BlindOffer]:
+    store.close_expired()
+    if user.role == "BRAND":
+        if campaignId:
+            owned_campaign(store, campaignId, user)
+            return store.list_offers(campaign_ids=[campaignId])
+        return store.list_offers(campaign_ids=[k.id for k in store.list_campaigns(brand_id=user.id)])
+    return store.list_offers(influencer_ids=[i.id for i in store.influencers_of_user(user.id)],
+                             campaign_ids=[campaignId] if campaignId else None)
+
+
+def _answer(offer_id: str, user: User, store: Store, accept: bool) -> BlindOffer:
+    store.close_expired()
+    offer = store.get_offer(offer_id)
+    if offer is None:
+        raise not_found("Offer")
+    if offer.influencerId not in {i.id for i in store.influencers_of_user(user.id)}:
+        raise forbidden("This offer was sent to another influencer")
+    with store.conn() as c, db.transaction(c):
+        changed = c.execute("UPDATE offers SET status = ? WHERE id = ? AND status = 'PENDING'",
+                            ("ACCEPTED" if accept else "DECLINED", offer_id)).rowcount
+        if not changed:
+            raise ApiError(409, "OFFER_ANSWERED", f"The offer is already {store.get_offer(offer_id).status.lower()}")
+        if not accept:
+            c.execute("UPDATE campaigns SET committed_cents = committed_cents - ? WHERE id = ? AND committed_cents >= ?",
+                      (db.cents(offer.offeredPayoutEur), offer.campaignId, db.cents(offer.offeredPayoutEur)))
+    return store.get_offer(offer_id)
+
+
+@router.post("/offers/{offer_id}/accept", response_model=BlindOffer)
+def accept_offer(offer_id: str, user: User = Depends(influencer_user), store: Store = Depends(get_store)) -> BlindOffer:
+    return _answer(offer_id, user, store, accept=True)
+
+
+@router.post("/offers/{offer_id}/decline", response_model=BlindOffer)
+def decline_offer(offer_id: str, user: User = Depends(influencer_user), store: Store = Depends(get_store)) -> BlindOffer:
+    return _answer(offer_id, user, store, accept=False)

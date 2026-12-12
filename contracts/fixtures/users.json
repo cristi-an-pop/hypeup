@@ -1,0 +1,43 @@
+[
+  {
+    "id": "usr_brand_volt",
+    "role": "BRAND",
+    "displayName": "VOLT Energy",
+    "avatarUrl": "/media/demo/volt.png"
+  },
+  {
+    "id": "usr_brand_nordic",
+    "role": "BRAND",
+    "displayName": "Nordic Brew Coffee"
+  },
+  {
+    "id": "usr_inf_andrei",
+    "role": "INFLUENCER",
+    "displayName": "Andrei Popescu"
+  },
+  {
+    "id": "usr_inf_ioana",
+    "role": "INFLUENCER",
+    "displayName": "Ioana Marin"
+  },
+  {
+    "id": "usr_inf_vlad",
+    "role": "INFLUENCER",
+    "displayName": "Vlad Stan"
+  },
+  {
+    "id": "usr_inf_maria",
+    "role": "INFLUENCER",
+    "displayName": "Maria Dobre"
+  },
+  {
+    "id": "usr_inf_radu",
+    "role": "INFLUENCER",
+    "displayName": "Radu Ilie"
+  },
+  {
+    "id": "usr_inf_elena",
+    "role": "INFLUENCER",
+    "displayName": "Elena Toma"
+  }
+]

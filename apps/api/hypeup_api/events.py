@@ -1,0 +1,148 @@
+"""Events (`Campaign`): create with held budget, edit terms, close with refund, ledger and submissions views."""
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from decimal import Decimal
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from pydantic import AnyHttpUrl, AwareDatetime, BaseModel, Field, ValidationError
+
+from contracts.schemas import Campaign, CampaignRules, LedgerEntry, Submission, Tag, User
+
+from . import clock, db, payouts, uploads
+from .auth import brand_user, current_user, get_store
+from .errors import ApiError, forbidden, not_found
+from .store import Store, new_id
+
+router = APIRouter()
+
+
+class NewEvent(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(min_length=1, max_length=4000)
+    websiteUrl: AnyHttpUrl
+    targetAudience: Optional[str] = Field(default=None, max_length=500)
+    tags: List[Tag] = Field(min_length=1)
+    maxVideos: int = Field(ge=1, le=1000)
+    maxVideosPerInfluencer: int = Field(default=1, ge=1)
+    payoutPerVideoEur: Decimal = Field(gt=0, max_digits=9, decimal_places=2)
+    endsAt: AwareDatetime
+    rules: CampaignRules
+
+
+class EventChange(BaseModel):
+    maxVideos: Optional[int] = Field(default=None, ge=1, le=1000)
+    payoutPerVideoEur: Optional[Decimal] = Field(default=None, gt=0, max_digits=9, decimal_places=2)
+    endsAt: Optional[AwareDatetime] = None
+
+
+def owned_campaign(store: Store, campaign_id: str, user: User) -> Campaign:
+    store.close_expired()
+    campaign = store.get_campaign(campaign_id)
+    if campaign is None:
+        raise not_found("Event")
+    if campaign.brandId != user.id:
+        raise forbidden("This event belongs to another brand")
+    return campaign
+
+
+@router.post("/campaigns", response_model=Campaign, response_model_exclude_none=True, status_code=201)
+def create_event(request: Request, logo: UploadFile = File(...), data: str = Form(...),
+                 user: User = Depends(brand_user), store: Store = Depends(get_store)) -> Campaign:
+    try:
+        event = NewEvent.model_validate(json.loads(data))
+    except (json.JSONDecodeError, ValidationError) as error:
+        details = error.errors(include_url=False, include_context=False) if isinstance(error, ValidationError) else None
+        raise ApiError(422, "VALIDATION_ERROR", "Field 'data' is not a valid event", details)
+    now = clock.now()
+    if event.endsAt <= now:
+        raise ApiError(400, "BAD_REQUEST", "endsAt must be in the future")
+    if event.maxVideosPerInfluencer > event.maxVideos:
+        raise ApiError(400, "BAD_REQUEST", "maxVideosPerInfluencer cannot exceed maxVideos")
+    campaign_id = new_id("cmp")
+    _, logo_url = uploads.save(logo, request.app.state.settings.uploads_dir, "logos", campaign_id,
+                               uploads.IMAGE_TYPES, uploads.MAX_IMAGE_BYTES)
+    budget = event.payoutPerVideoEur * event.maxVideos
+    campaign = Campaign(id=campaign_id, brandId=user.id, orgName=user.displayName, logoUrl=logo_url, title=event.title,
+                        description=event.description, websiteUrl=str(event.websiteUrl),
+                        targetAudience=event.targetAudience, tags=event.tags, status="OPEN", budgetEur=budget,
+                        escrowRemainingEur=budget, committedEur=0, maxVideos=event.maxVideos,
+                        maxVideosPerInfluencer=event.maxVideosPerInfluencer,
+                        payoutPerVideoEur=event.payoutPerVideoEur, rules=event.rules, createdAt=now,
+                        endsAt=event.endsAt)
+    store.insert_campaign(campaign)
+    return store.get_campaign(campaign_id)
+
+
+@router.patch("/campaigns/{campaign_id}", response_model=Campaign, response_model_exclude_none=True)
+def change_event(campaign_id: str, change: EventChange, user: User = Depends(brand_user),
+                 store: Store = Depends(get_store)) -> Campaign:
+    campaign = owned_campaign(store, campaign_id, user)
+    if campaign.status != "OPEN":
+        raise ApiError(409, "EVENT_CLOSED", "The event is closed")
+    max_videos = change.maxVideos or campaign.maxVideos
+    price = change.payoutPerVideoEur or campaign.payoutPerVideoEur
+    ends_at: datetime = change.endsAt or campaign.endsAt
+    if ends_at <= clock.now():
+        raise ApiError(400, "BAD_REQUEST", "endsAt must be in the future")
+    paid = sum(1 for e in store.campaign_ledger(campaign_id) if e.type == "RELEASE")
+    if max_videos < paid:
+        raise ApiError(400, "BAD_REQUEST", f"{paid} videos are already paid; maxVideos cannot be lower")
+    if campaign.maxVideosPerInfluencer > max_videos:
+        raise ApiError(400, "BAD_REQUEST", "maxVideos cannot be lower than maxVideosPerInfluencer")
+    needed = (max_videos - paid) * price
+    if needed > campaign.escrowRemainingEur:
+        raise ApiError(409, "BUDGET_EXHAUSTED", "Not enough money held for this change: top up first",
+                       {"freeEur": float(campaign.escrowRemainingEur), "neededEur": float(needed)})
+    store.update_campaign_terms(campaign_id, max_videos, db.cents(price), clock.iso(ends_at))
+    return store.get_campaign(campaign_id)
+
+
+class TopUp(BaseModel):
+    amountEur: Decimal = Field(gt=0, max_digits=9, decimal_places=2)
+    addVideos: int = Field(default=0, ge=0, le=1000)
+
+
+@router.post("/campaigns/{campaign_id}/top-up", response_model=Campaign, response_model_exclude_none=True)
+def top_up(campaign_id: str, body: TopUp, request: Request, user: User = Depends(brand_user),
+           store: Store = Depends(get_store)) -> Campaign:
+    """Adds money (another LOCK) and optionally more videos, then pays videos that passed while the budget was empty."""
+    campaign = owned_campaign(store, campaign_id, user)
+    if campaign.status != "OPEN":
+        raise ApiError(409, "EVENT_CLOSED", "The event is closed")
+    amount = db.cents(body.amountEur)
+    with store.conn() as c, db.transaction(c):
+        c.execute("UPDATE campaigns SET budget_cents = budget_cents + ?, escrow_remaining_cents = escrow_remaining_cents + ?, "
+                  "max_videos = max_videos + ? WHERE id = ?", (amount, amount, body.addVideos, campaign_id))
+        store._ledger(c, campaign_id, "LOCK", amount, clock.iso(clock.now()))
+    payouts.pay_waiting(store, request.app.state.settings, campaign_id)
+    return store.get_campaign(campaign_id)
+
+
+@router.post("/campaigns/{campaign_id}/close", response_model=Campaign, response_model_exclude_none=True)
+def close_event(campaign_id: str, user: User = Depends(brand_user), store: Store = Depends(get_store)) -> Campaign:
+    owned_campaign(store, campaign_id, user)
+    store.close_campaign(campaign_id)
+    return store.get_campaign(campaign_id)
+
+
+@router.get("/campaigns/{campaign_id}/ledger", response_model=list[LedgerEntry], response_model_exclude_none=True)
+def event_ledger(campaign_id: str, user: User = Depends(brand_user), store: Store = Depends(get_store)) -> list[LedgerEntry]:
+    owned_campaign(store, campaign_id, user)
+    return store.campaign_ledger(campaign_id)
+
+
+@router.get("/campaigns/{campaign_id}/submissions", response_model=list[Submission], response_model_exclude_none=True)
+def event_submissions(campaign_id: str, user: User = Depends(brand_user),
+                      store: Store = Depends(get_store)) -> list[Submission]:
+    owned_campaign(store, campaign_id, user)
+    return store.campaign_submissions(campaign_id)
+
+
+@router.get("/influencers/me/ledger", response_model=list[LedgerEntry], response_model_exclude_none=True)
+def my_ledger(user: User = Depends(current_user), store: Store = Depends(get_store)) -> list[LedgerEntry]:
+    if user.role != "INFLUENCER":
+        raise forbidden("Only influencer accounts have a wallet")
+    return store.influencer_releases([i.id for i in store.influencers_of_user(user.id)])

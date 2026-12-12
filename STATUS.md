@@ -18,7 +18,7 @@
 | Git User | Lane | Branch | Task | Updated |
 | :--- | :--- | :--- | :--- | :--- |
 | @Cristian Andrei Pop | SWE 3 — AI Auditor & Clip Studio | `main` | [2026-12-12 13:47] [@Cristian Andrei Pop] Agent A complete (M0/M1/M3: `/health`, `/audit`, `/suggest-tags`, deterministic rules, Deepgram + Gemini adapters); awaiting Agent B (`pipelines/{clips,reframe,render}.py`) | 2026-12-12 13:47 |
-| @david | SWE 2 — Backend API | `main` | [2026-12-12 12:59] [@david] Scaffold `apps/api` (FastAPI + SQLite): seeded users/events/influencers, held-funds ledger, routes from `contracts/api.md`, calls ai-worker `/audit` with mock fallback | 2026-12-12 12:59 |
+| @david | SWE 2 — Backend API | `main` | [2026-12-12 13:54] [@david] M3 done: views re-check (cached numbers, deadline, fraud floor), root README; 46 api tests pass. All backend tasks for tonight are in (A1–A11 except the Apify scraper). Next: help the web and worker lanes connect to the api | 2026-12-12 13:54 |
 
 ## Blocked / Needs Sync
 | Git User | Blocker | Needs From | Updated |

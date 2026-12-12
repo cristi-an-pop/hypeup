@@ -1,0 +1,161 @@
+"""SQLite storage. Money is stored as integer cents; contract objects use Decimal EUR."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from decimal import Decimal
+from pathlib import Path
+from typing import Iterator
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  role TEXT NOT NULL CHECK (role IN ('BRAND', 'INFLUENCER')),
+  display_name TEXT NOT NULL,
+  email TEXT,
+  avatar_url TEXT
+);
+CREATE TABLE IF NOT EXISTS influencers (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  handle TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  zone TEXT NOT NULL,
+  tags TEXT NOT NULL,                  -- JSON list
+  followers INTEGER NOT NULL,
+  avg_views INTEGER NOT NULL,
+  engagement_ratio REAL NOT NULL,
+  avatar_url TEXT NOT NULL,
+  wallet_cents INTEGER NOT NULL DEFAULT 0 CHECK (wallet_cents >= 0),
+  UNIQUE (platform, handle)
+);
+CREATE TABLE IF NOT EXISTS campaigns (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES users(id),
+  org_name TEXT NOT NULL,
+  logo_url TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  website_url TEXT NOT NULL,
+  target_audience TEXT,
+  tags TEXT NOT NULL,                  -- JSON list
+  status TEXT NOT NULL CHECK (status IN ('OPEN', 'CLOSED')),
+  budget_cents INTEGER NOT NULL,
+  escrow_remaining_cents INTEGER NOT NULL,
+  committed_cents INTEGER NOT NULL DEFAULT 0,
+  max_videos INTEGER NOT NULL,
+  max_videos_per_influencer INTEGER NOT NULL,
+  payout_per_video_cents INTEGER NOT NULL,
+  rules TEXT NOT NULL,                 -- JSON CampaignRules
+  created_at TEXT NOT NULL,
+  ends_at TEXT NOT NULL,
+  CHECK (escrow_remaining_cents BETWEEN 0 AND budget_cents),
+  CHECK (committed_cents BETWEEN 0 AND escrow_remaining_cents)
+);
+CREATE TABLE IF NOT EXISTS offers (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id),
+  influencer_id TEXT NOT NULL REFERENCES influencers(id),
+  offered_cents INTEGER NOT NULL CHECK (offered_cents > 0),
+  message TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('PENDING', 'ACCEPTED', 'DECLINED')),
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS submissions (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id),
+  influencer_id TEXT NOT NULL REFERENCES influencers(id),
+  offer_id TEXT REFERENCES offers(id),
+  platform TEXT NOT NULL,
+  video_url TEXT NOT NULL,
+  post_url TEXT,
+  caption TEXT NOT NULL,
+  submitted_at TEXT NOT NULL,
+  status TEXT NOT NULL,
+  metrics_deadline TEXT,
+  payout_status TEXT
+);
+CREATE TABLE IF NOT EXISTS scorecards (
+  submission_id TEXT PRIMARY KEY REFERENCES submissions(id),
+  doc TEXT NOT NULL                    -- JSON AuditScorecard
+);
+CREATE TABLE IF NOT EXISTS ledger_entries (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id),
+  submission_id TEXT REFERENCES submissions(id),
+  influencer_id TEXT REFERENCES influencers(id),
+  type TEXT NOT NULL CHECK (type IN ('LOCK', 'FEE', 'RELEASE', 'REFUND')),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  created_at TEXT NOT NULL
+);
+-- One payout and one fee per submission, ever: the database refuses a second one.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_ledger_release ON ledger_entries(submission_id) WHERE type = 'RELEASE';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_ledger_fee ON ledger_entries(submission_id) WHERE type = 'FEE';
+CREATE TABLE IF NOT EXISTS footage (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id),
+  video_url TEXT NOT NULL,
+  duration_sec REAL NOT NULL,
+  uploaded_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS metric_reads (
+  post_url TEXT PRIMARY KEY,           -- how many times the cached metrics of a post were read (demo growth)
+  reads INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS clips (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id),
+  footage_id TEXT NOT NULL REFERENCES footage(id),
+  doc TEXT NOT NULL                    -- JSON EventClip
+);
+"""
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False)  # explicit BEGIN/COMMIT
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    return conn
+
+
+def init(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = connect(path)
+    try:
+        conn.executescript(SCHEMA)
+    finally:
+        conn.close()
+
+
+class transaction:
+    """`with transaction(conn):` runs one BEGIN IMMEDIATE ... COMMIT, rolling back on any error."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
+
+    def __enter__(self) -> sqlite3.Connection:
+        self.conn.execute("BEGIN IMMEDIATE")
+        return self.conn
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.conn.execute("ROLLBACK" if exc_type else "COMMIT")
+
+
+def cents(eur: Decimal | int | float | str) -> int:
+    value = Decimal(str(eur)) * 100
+    if value != value.to_integral_value():
+        raise ValueError(f"{eur} has more than 2 decimals")
+    return int(value)
+
+
+def eur(cents_value: int) -> Decimal:
+    return (Decimal(cents_value) / 100).quantize(Decimal("0.01"))
+
+
+def dumps(value) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def rows(conn: sqlite3.Connection, sql: str, *args) -> Iterator[sqlite3.Row]:
+    return iter(conn.execute(sql, args).fetchall())

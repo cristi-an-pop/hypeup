@@ -1,0 +1,47 @@
+[
+  {
+    "id": "cmp_sunwave_volt",
+    "brandId": "usr_brand_volt",
+    "orgName": "VOLT Energy",
+    "logoUrl": "/media/demo/volt.png",
+    "title": "VOLT at Sunwave Festival 2026",
+    "description": "Film your best Sunwave moment with a can of VOLT in frame, say the line and tag us.",
+    "websiteUrl": "https://example.com/volt-sunwave",
+    "targetAudience": "18-30, festival goers in Romania",
+    "tags": [
+      "music",
+      "festival",
+      "nightlife"
+    ],
+    "status": "OPEN",
+    "budgetEur": 300.0,
+    "escrowRemainingEur": 300.0,
+    "committedEur": 0.0,
+    "maxVideos": 3,
+    "maxVideosPerInfluencer": 1,
+    "payoutPerVideoEur": 100.0,
+    "rules": {
+      "requiredSpokenPhrase": "energie toată noaptea",
+      "targetBrandName": "VOLT",
+      "minBrandMentions": 1,
+      "requireLogoVisibility": true,
+      "minLogoAreaPct": 2.0,
+      "blockNegativeSentiment": true,
+      "requireCampaignDisclosure": true,
+      "bannedCompetitors": [
+        "Red Bull",
+        "Monster"
+      ],
+      "blockHateSpeech": true,
+      "minDurationSec": 7,
+      "maxDurationSec": 60,
+      "requiredHashtags": [
+        "#VOLT",
+        "#Sunwave"
+      ],
+      "minViews": 5000
+    },
+    "createdAt": "2026-12-12T09:00:00Z",
+    "endsAt": "2026-12-20T22:00:00Z"
+  }
+]
