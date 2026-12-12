@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { CalendarBlank, EnvelopeSimple, FilmSlate, Plus, Swap, Wallet } from "@phosphor-icons/react";
+import { CalendarBlank, Compass, EnvelopeSimple, FilmSlate, Plus, Swap, Wallet } from "@phosphor-icons/react";
 import type { AccountRole, Influencer, User } from "@contracts/types";
 import { api, isMock, readSession } from "@/lib/api";
 import { ApiError } from "@/lib/errors";
@@ -18,6 +18,7 @@ export const useAccount = () => useContext(AccountContext)!;
 const LINKS = {
   BRAND: [
     { href: "/brand", label: "Events", icon: CalendarBlank },
+    { href: "/brand/discovery", label: "Discovery", icon: Compass },
     { href: "/brand/clips", label: "Clip Studio", icon: FilmSlate },
     { href: "/brand/events/new", label: "New event", icon: Plus },
   ],
