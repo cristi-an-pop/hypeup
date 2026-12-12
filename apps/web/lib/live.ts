@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ClipMode } from "@contracts/types";
 import { api, readSession } from "./api";
 import { ApiError, errorText } from "./errors";
 
@@ -9,6 +10,8 @@ export type LiveStatus = {
   samples: number;
   link?: string; problem?: string;
 };
+/** What to look for in the live. Each part is checked for all of it. */
+export type Wanted = { modes: ClipMode[]; phrase: string };
 export const isActive = (status?: LiveStatus | null) => !!status && ["connecting", "recording", "finishing"].includes(status.state);
 
 /** The web app's own route (app/live/route.ts), not the api. */
@@ -24,7 +27,7 @@ async function call<T = LiveStatus | null>(method: string, path: string, query: 
 }
 export const tiktokLive = {
   status: (event: string) => call("GET", "/live", { event }),
-  start: (event: string, link: string, phrase: string) => call("POST", "/live", {}, { event, link, phrase }),
+  start: (event: string, link: string, wanted: Wanted) => call("POST", "/live", {}, { event, link, ...wanted }),
   stop: (event: string) => call("DELETE", "/live", { event }),
 };
 
@@ -48,7 +51,7 @@ export function useCamera(event: string) {
   const halt = useRef<() => void>(() => undefined);
   const update = useCallback((change: Partial<LiveStatus>) => setStatus(old => old && { ...old, ...change }), []);
 
-  const start = useCallback(async (phrase: string) => {
+  const start = useCallback(async ({ modes, phrase }: Wanted) => {
     setStatus({ state: "connecting", startedAt: new Date().toISOString(), clips: 0, samples: 0, failures: 0 });
     let source: MediaStream | undefined;
     let cancelled = false;
@@ -71,14 +74,14 @@ export function useCamera(event: string) {
             if (phrase) {
               const made = await call<{ clips: number; samples: number }>("POST", "/live/phrase", { event, phrase, repeated: String(repeated / 1000) }, part);
               update({ clips: clips += made.clips, samples: samples += made.samples });
-              return;
             }
+            if (!modes.length) return;
             const footage = await api.uploadFootage(event, new File([part], "camera.mp4", { type: "video/mp4" }));
-            const made = await api.makeClips(footage.id, "HIGHLIGHTS");
-            const ready = made.filter(clip => /^\/(media\/)?demo\//.test(clip.clipUrl)).length;
-            samples += ready;
-            clips += made.length - ready;
-            update({ clips, samples });
+            for (const mode of modes) {
+              const made = await api.makeClips(footage.id, mode);
+              const ready = made.filter(clip => /^\/(media\/)?demo\//.test(clip.clipUrl)).length;
+              update({ clips: clips += made.length - ready, samples: samples += ready });
+            }
           } catch (error) { update({ failures: ++failures, problem: errorText(error) }); }
         });
       };

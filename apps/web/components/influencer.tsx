@@ -109,7 +109,7 @@ function OfferCard({ offer, event, onChange }: { offer: BlindOffer; event?: Camp
       <button className="button primary" disabled={busy} onClick={() => answer("accept")}>Accept</button>
       <button className="button" disabled={busy} onClick={() => answer("decline")}>Decline</button>
     </div> : <div className="row">
-      <Badge tone={offer.status === "ACCEPTED" ? "good" : "muted"}>{offer.status === "ACCEPTED" ? "Accepted" : "Declined"}</Badge>
+      <Badge tone={offer.status === "ACCEPTED" ? "good" : "muted"}>{{ ACCEPTED: "Accepted", DECLINED: "Declined", WITHDRAWN: "Withdrawn by the brand" }[offer.status]}</Badge>
       {offer.status === "ACCEPTED" && <Link className="button primary" href={`/influencer/events/${offer.campaignId}`}>Send the video</Link>}
     </div>}
     {message && <p className="error" role="alert">{message}</p>}

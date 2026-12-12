@@ -12,20 +12,152 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import config
 from contracts.schemas import AspectRatio, ClipMode, ClipReasonTag, EventClip
-from pipelines import reframe, render
+from pipelines import reframe, render, sound
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_HOOKS: Dict[ClipReasonTag, str] = {
-    "CROWD_PEAK": "Wait for the crowd drop",
-    "SPONSOR_VISIBLE": "Spot the mainstage energy",
-    "CHORUS_DROP": "When the chorus hits live",
-    "FIREWORKS": "Lights up the night sky",
-    "ARTIST_SPEECH": "Listen to what they said",
-    "ARTIST_MOMENT": "Unforgettable stage moment",
-    "HUMAN_CONNECTION": "Pure crowd connection",
-    "MEME_POTENTIAL": "Watch that reaction",
-}
+# What we know about a moment before any AI has looked at it. Titles say only that, and there is no hook: a made-up one
+# ("Wait for the crowd drop") would be burned into a video it doesn't fit. The contract needs a reasonTag, so it stays at the
+# default, and the web app hides the badge for these titles.
+_SIGNAL_TITLES: Dict[str, str] = {"sound": "Moment", "loudness": "Loud moment", "scene": "Scene change", "grid": "Moment"}
+
+
+def _signal_title(source_signal: str, start_sec: float, heard: Optional[str] = None) -> str:
+    return f"{heard or _SIGNAL_TITLES[source_signal]} at {int(start_sec) // 60}:{int(start_sec) % 60:02d}"
+
+
+# Speech of the last few recordings, so HIGHLIGHTS and SPONSOR on the same footage pay for one transcription.
+_SPEECH_CACHE: Dict[Tuple[str, int], List[Any]] = {}
+
+
+async def _spoken_words(footage_path: Path, has_audio: bool) -> List[Any]:
+    """Words with timestamps, or [] when there is no speech to read. Clips still work without it."""
+    if not has_audio or not config.get_settings().deepgram_api_key:
+        return []
+    key = (str(footage_path), footage_path.stat().st_mtime_ns)
+    if key not in _SPEECH_CACHE:
+        from adapters import deepgram_adapter
+
+        try:
+            words = (await deepgram_adapter.transcribe_video(video_path=footage_path, language="multi")).words
+        except Exception as exc:
+            logger.warning("Clip transcription failed, hooks use the picture only: %s", exc)
+            return []
+        while len(_SPEECH_CACHE) >= 8:
+            _SPEECH_CACHE.pop(next(iter(_SPEECH_CACHE)))
+        _SPEECH_CACHE[key] = words
+    return _SPEECH_CACHE[key]
+
+
+# Gemini takes the recording inside the request. Longer ones (about 20 minutes) are cut by sound and scene changes instead.
+_MAX_WATCH_BYTES = 18_000_000
+
+
+def _small_copy_sync(footage_path: Path, out: Path, has_audio: bool) -> bytes:
+    """Gemini looks at one small picture per second, so it gets a small copy instead of the full recording."""
+    config.ensure_ffmpeg_on_path()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(footage_path), "-vf", "fps=2,scale=-2:360", "-c:v", "libx264",
+         "-preset", "veryfast", "-crf", "30", "-pix_fmt", "yuv420p", *(["-ac", "1", "-c:a", "aac", "-b:a", "48k"] if has_audio else ["-an"]),
+         "-movflags", "+faststart", str(out)],
+        check=True, capture_output=True, timeout=180,
+    )
+    data = out.read_bytes()
+    out.unlink(missing_ok=True)
+    return data
+
+
+def _cut_sound_sync(footage_path: Path, start: float, end: float, out: Path) -> Path:
+    config.ensure_ffmpeg_on_path()
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{start:.2f}", "-i", str(footage_path), "-t", f"{end - start:.2f}",
+         "-vn", "-ac", "1", "-ar", "16000", str(out)],
+        check=True, capture_output=True, timeout=60,
+    )
+    return out
+
+
+def _fit(start: float, end: float, duration: float) -> Tuple[float, float]:
+    """Keeps a moment inside the recording and 7-15 s long. A short one grows on both sides, a long one loses its end."""
+    start, end = max(0.0, start), min(duration, end)
+    missing = 7.0 - (end - start)
+    if missing > 0:
+        start = max(0.0, min(start - missing / 2, duration - 7.0))
+        end = start + 7.0
+    return round(start, 2), round(min(end, start + 15.0, duration), 2)
+
+
+def snap_to_sentences(start: float, end: float, words: List[Any], length: float, reach: float = 2.0) -> Tuple[float, float]:
+    """Moves both cuts to the nearest pause or sentence end within `reach`, or else to the nearest gap between words.
+
+    `length` is how long the transcribed sound is: speech that touches its edges may continue outside it."""
+    def breaks(after: Any, before: Any) -> bool:
+        return after.word.rstrip().endswith((".", "?", "!")) or before.start - after.end > 0.5
+
+    pairs = list(zip(words, words[1:]))
+    starts = [(w.start, w.start > 0.5) for w in words[:1]] + [(b.start, breaks(a, b)) for a, b in pairs]
+    ends = [(a.end, breaks(a, b)) for a, b in pairs] + [(w.end, length - w.end > 0.5) for w in words[-1:]]
+
+    def nearest(points: List[Tuple[float, bool]], at: float) -> Optional[float]:
+        near = [(not clean, abs(second - at), second) for second, clean in points if abs(second - at) <= reach]
+        return min(near)[2] if near else None
+
+    new_start, new_end = nearest(starts, start), nearest(ends, end)
+    start = start if new_start is None else max(0.0, new_start - 0.15)
+    end = end if new_end is None else new_end + 0.25
+    return start, end
+
+
+async def _watch(footage_path: Path, meta: "FootageMetadata", heard: sound.Heard, work_dir: Path, max_clips: int) -> Optional[List["CandidateWindow"]]:
+    """The moments Gemini finds worth sharing, best first ([] = none). None means it couldn't look: use the signals instead."""
+    from adapters import deepgram_adapter, gemini_adapter
+
+    try:
+        video = await asyncio.to_thread(_small_copy_sync, footage_path, work_dir / "watch.mp4", meta.has_audio)
+        if len(video) > _MAX_WATCH_BYTES:
+            logger.warning("Recording is too long for Gemini to watch, using sound and scene changes")
+            return None
+        sounds = ", ".join(
+            f"{name} around {int(second) // 60:02d}:{int(second) % 60:02d}"
+            for second, _ in sorted(sound.special_moments(heard)) if (name := sound.main_sound(heard, second - 1, second + 1))
+        )
+        found = await gemini_adapter.find_moments(video, meta.duration_sec, sounds, max_clips)
+    except Exception as exc:
+        logger.warning("Gemini could not watch the recording, using sound and scene changes: %s", exc)
+        return None
+
+    windows: List[CandidateWindow] = []
+    for idx, moment in enumerate(found):
+        start, end = moment["startSec"], moment["endSec"]
+        if sound.talking(heard, start, end) and config.get_settings().deepgram_api_key:
+            # Only the sound around this clip is transcribed, to cut between sentences.
+            before, after = max(0.0, start - 3), min(meta.duration_sec, end + 3)
+            part = work_dir / f"moment_{idx}.wav"
+            try:
+                await asyncio.to_thread(_cut_sound_sync, footage_path, before, after, part)
+                words = (await deepgram_adapter.transcribe_video(video_path=part, language="multi")).words
+                start, end = snap_to_sentences(start - before, end - before, words, after - before)
+                start, end = start + before, end + before
+            except Exception as exc:
+                logger.warning("Could not find the sentence around %.1fs, keeping Gemini's times: %s", start, exc)
+            finally:
+                part.unlink(missing_ok=True)
+        start, end = _fit(start, end, meta.duration_sec)
+        window = CandidateWindow(
+            window_id=f"m{idx + 1}", start_sec=start, end_sec=end, source_signal="grid", signal_strength=1.0,
+            reason_tag=moment["reasonTag"], title=moment["title"].strip() or _signal_title("grid", start),
+            hook_text=moment["hookText"].strip() or None, reason=moment["reason"].strip() or None,
+        )
+        if not any(_overlaps(window, other) for other in windows):
+            windows.append(window)
+    return windows
+
+
+def _signal_reason(cand: "CandidateWindow") -> Optional[str]:
+    if cand.heard in sound.SPECIAL:
+        return f"{cand.heard} can be heard here."
+    return {"loudness": "One of the loudest parts of the recording.", "scene": "The picture changes suddenly here."}.get(cand.source_signal)
 
 
 @dataclass(frozen=True)
@@ -42,12 +174,14 @@ class CandidateWindow:
     window_id: str
     start_sec: float
     end_sec: float
-    source_signal: str  # "loudness" | "scene" | "grid"
+    source_signal: str  # "sound" | "loudness" | "scene" | "grid"
     signal_strength: float
     frame_path: Optional[Path] = None
     reason_tag: ClipReasonTag = "CROWD_PEAK"
     title: str = "Event highlight"
     hook_text: Optional[str] = None
+    reason: Optional[str] = None  # one sentence for the user: why this moment
+    heard: Optional[str] = None  # what the sound model recognised, e.g. "Cheering"
     has_logo: bool = False
     logo_box: Optional[Tuple[int, int, int, int]] = None
     audio_summary: str = ""
@@ -115,7 +249,7 @@ def detect_loudness_peaks_sync(footage_path: Path, has_audio: bool) -> List[Tupl
             "-i",
             str(footage_path),
             "-af",
-            "ebur128=framelog=verbose",
+            "ebur128=framelog=info",  # at "verbose" FFmpeg prints no readings
             "-f",
             "null",
             "-",
@@ -205,8 +339,9 @@ def build_candidate_windows(
     clip_len: float = 10.0,
     max_clips: int = 3,
     yamnet_events: Optional[Dict[str, Any]] = None,
+    sound_moments: Optional[List[Tuple[float, float]]] = None,
 ) -> List[CandidateWindow]:
-    """Combine YAMNet audio events, loudness peaks, scene changes, and full-video grid into candidates.
+    """Combine YAMNet audio events, recognised sounds, loudness peaks, scene changes, and full-video grid into candidates."""
 
     When 7.0 <= duration_sec <= 15.0 and max_clips == 1 (e.g. live phrase cuts),
     preserve the full [0.0, duration_sec] window uncut.
@@ -226,14 +361,13 @@ def build_candidate_windows(
                 source_signal="grid",
                 signal_strength=1.0,
                 reason_tag="ARTIST_SPEECH",
-                title=f"Event moment (0s-{int(end)}s)",
-                hook_text=_DEFAULT_HOOKS["ARTIST_SPEECH"],
+                title=_signal_title("grid", 0.0),
                 audio_summary=yamnet_adapter.summarize_window_audio(yamnet_events, 0.0, end),
             )
         ]
 
     target_len = max(7.0, min(15.0, clip_len))
-    raw_points: List[Tuple[float, str, float, ClipReasonTag]] = []
+    raw_points: List[Tuple[float, str, float]] = []
 
     if yamnet_events and yamnet_events.get("available"):
         peaks_by_cat = yamnet_events.get("peaks") or {}
@@ -241,23 +375,24 @@ def build_candidate_windows(
             for t_sec, score in peaks_by_cat.get(cat, [])[:3]:
                 raw_points.append((float(t_sec), "yamnet", 10.0 + float(score) * 10.0, cat))  # type: ignore[arg-type]
 
-    for idx, (t_sec, lufs) in enumerate(loudness_peaks[:4]):
-        tag: ClipReasonTag = "CROWD_PEAK" if idx % 2 == 0 else "CHORUS_DROP"
-        raw_points.append((t_sec, "loudness", max(0.1, lufs + 60.0), tag))
+    for t_sec, strength in sound_moments or []:
+        raw_points.append((float(t_sec), "sound", float(strength), "CROWD_PEAK"))  # type: ignore[arg-type]
 
-    for idx, (t_sec, score) in enumerate(scene_changes[:4]):
-        tag = "FIREWORKS" if idx % 2 == 0 else "ARTIST_MOMENT"
-        raw_points.append((t_sec + 1.5, "scene", score, tag))
+    for t_sec, lufs in loudness_peaks[:4]:
+        raw_points.append((t_sec, "loudness", max(0.1, lufs + 60.0)))
+
+    for t_sec, score in scene_changes[:4]:
+        raw_points.append((t_sec + 1.5, "scene", score))
 
     # Full-footage evenly spaced scan points (guarantees coverage across the entire timeline)
     grid_count = max(4, min(8, int(duration_sec // 6) or 4))
     step = duration_sec / grid_count
     for i in range(grid_count):
         mid = (i + 0.5) * step
-        raw_points.append((mid, "grid", 1.0, "CROWD_PEAK" if i % 2 == 0 else "CHORUS_DROP"))
+        raw_points.append((mid, "grid", 1.0))
 
     candidates: List[CandidateWindow] = []
-    for t_sec, source, strength, default_tag in raw_points:
+    for t_sec, source, strength in raw_points:
         s, e = _clamp_window(t_sec, target_len, duration_sec)
         mid = (s + e) / 2.0
         if any(abs(mid - (c.start_sec + c.end_sec) / 2.0) < 4.5 for c in candidates):
@@ -271,8 +406,7 @@ def build_candidate_windows(
                 source_signal=source,
                 signal_strength=strength,
                 reason_tag=default_tag,
-                title=f"Event moment ({int(s)}s-{int(e)}s)",
-                hook_text=_DEFAULT_HOOKS[default_tag],
+                title=_signal_title(source, s),
                 audio_summary=yamnet_adapter.summarize_window_audio(yamnet_events, s, e),
             )
         )
@@ -315,6 +449,7 @@ def select_non_overlapping(
     max_clips: int,
     duration_sec: float,
     mode: ClipMode,
+    backfill: bool = True,
 ) -> List[CandidateWindow]:
     """Pick up to max_clips non-overlapping 7-15s windows, prioritizing Sponsor logos in SPONSOR mode."""
     if mode == "SPONSOR":
@@ -326,7 +461,7 @@ def select_non_overlapping(
     else:
         ordered = sorted(
             candidates,
-            key=lambda c: (1 if c.source_signal != "grid" else 0, c.signal_strength),
+            key=lambda c: (1 if c.heard in sound.SPECIAL else 0, 1 if c.source_signal != "grid" else 0, c.signal_strength),
             reverse=True,
         )
 
@@ -338,6 +473,9 @@ def select_non_overlapping(
         if len(chosen) >= max_clips:
             return chosen
 
+    if not backfill:
+        return chosen
+
     # Deterministic non-overlapping backfill if needed
     slot_len = max(7.0, min(11.0, duration_sec / max(1, max_clips)))
     cursor = 0.0
@@ -345,18 +483,17 @@ def select_non_overlapping(
         end = min(duration_sec, cursor + slot_len)
         if end - cursor < 7.0:
             break
-        backfill = CandidateWindow(
+        extra = CandidateWindow(
             window_id=f"bf_{len(chosen) + 1}",
             start_sec=round(cursor, 2),
             end_sec=round(end, 2),
             source_signal="grid",
             signal_strength=0.5,
-            reason_tag="SPONSOR_VISIBLE" if (mode == "SPONSOR" and len(chosen) == 0) else "CROWD_PEAK",
-            title=f"Event moment ({int(cursor)}s-{int(end)}s)",
-            hook_text=_DEFAULT_HOOKS["SPONSOR_VISIBLE" if mode == "SPONSOR" else "CROWD_PEAK"],
+            reason_tag="CROWD_PEAK",
+            title=_signal_title("grid", cursor),
         )
-        if not any(_overlaps(backfill, existing) for existing in chosen):
-            chosen.append(backfill)
+        if not any(_overlaps(extra, existing) for existing in chosen):
+            chosen.append(extra)
         cursor = end + 0.5
 
     return chosen
@@ -378,18 +515,20 @@ async def generate_clips(req) -> List[EventClip]:
     meta = await asyncio.to_thread(probe_footage_sync, footage_path)
 
     if settings.mock_ai:
-        loudness_peaks, scene_changes = await asyncio.gather(
+        loudness_peaks, scene_changes, heard = await asyncio.gather(
             asyncio.to_thread(detect_loudness_peaks_sync, footage_path, meta.has_audio),
             asyncio.to_thread(detect_scene_changes_sync, footage_path),
+            asyncio.to_thread(sound.listen, footage_path) if meta.has_audio else asyncio.sleep(0, []),
         )
         yamnet_events = None
     else:
         from adapters import yamnet_adapter
 
-        loudness_peaks, scene_changes, yamnet_events = await asyncio.gather(
+        loudness_peaks, scene_changes, yamnet_events, heard = await asyncio.gather(
             asyncio.to_thread(detect_loudness_peaks_sync, footage_path, meta.has_audio),
             asyncio.to_thread(detect_scene_changes_sync, footage_path),
             asyncio.to_thread(yamnet_adapter.detect_audio_events_sync, footage_path),
+            asyncio.to_thread(sound.listen, footage_path) if meta.has_audio else asyncio.sleep(0, []),
         )
 
     candidates = build_candidate_windows(
@@ -398,10 +537,31 @@ async def generate_clips(req) -> List[EventClip]:
         scene_changes=scene_changes,
         max_clips=req.maxClips,
         yamnet_events=yamnet_events,
+        sound_moments=sound.special_moments(heard),
     )
+    for cand in candidates:
+        cand.heard = sound.main_sound(heard, cand.start_sec, cand.end_sec)
+        cand.title = _signal_title(cand.source_signal, cand.start_sec, cand.heard)
+        if cand.heard == "Fireworks":
+            cand.reason_tag = "FIREWORKS"
+        cand.reason = _signal_reason(cand)
 
     work_dir = settings.uploads_dir / "clips" / "_work" / req.footage.id
-    for idx, cand in enumerate(candidates):
+    # A short recording with one clip is a moment somebody already chose (a phrase they said): keep it whole.
+    already_chosen = req.maxClips == 1 and meta.duration_sec <= 15.0
+    highlights = req.mode == "HIGHLIGHTS" and not already_chosen
+    watched: Optional[List[CandidateWindow]] = None
+    if highlights and not settings.mock_ai and settings.gemini_api_key:
+        watched = await _watch(footage_path, meta, heard, work_dir, req.maxClips)
+    if watched is not None:
+        candidates = watched
+    elif highlights and heard:
+        # Nobody can judge the words here, so plain talking and quiet stretches are not highlights.
+        candidates = [c for c in candidates if c.heard != "Talking" and (c.heard or c.source_signal != "grid")]
+    if not candidates:
+        return []
+
+    for idx, cand in enumerate(candidates if watched is None else []):
         mid = (cand.start_sec + cand.end_sec) / 2.0
         fpath = work_dir / f"cand_{idx}.jpg"
         ok = await asyncio.to_thread(_extract_frame_sync, footage_path, mid, fpath)
@@ -411,12 +571,14 @@ async def generate_clips(req) -> List[EventClip]:
     brand_name = (req.brandName or "Sponsor").strip() or "Sponsor"
     sponsor_logo_path = _resolve_sponsor_logo(req.sponsorLogoPath, req.brandName)
 
-    if settings.mock_ai:
+    if watched is not None:
+        pass  # Gemini has already seen the recording and described each moment
+    elif settings.mock_ai:
         # Deterministic mock enrichment (MOCK_AI=true only)
         if req.mode == "SPONSOR" and candidates:
             candidates[0].reason_tag = "SPONSOR_VISIBLE"
-            candidates[0].title = f"{brand_name} stage highlight"
-            candidates[0].hook_text = f"{brand_name} lights up the crowd"
+            candidates[0].title = f"{brand_name} logo (test mode)"
+            candidates[0].reason = None
             # Known demo banner region for deterministic offline mock validation
             candidates[0].has_logo = True
             candidates[0].logo_box = (541, 14, 715, 237)
@@ -447,21 +609,26 @@ async def generate_clips(req) -> List[EventClip]:
                             cand.logo_box = best_box.box2d
                             cand.reason_tag = "SPONSOR_VISIBLE"
                             cand.title = f"{brand_name} sponsor spotlight"
-                            cand.hook_text = f"Spot {brand_name} live on stage"
+                            cand.reason = f"The {brand_name} logo is on screen."
                     except Exception as exc:
                         logger.warning("Sponsor frame scan failed on %s: %s", cand.window_id, exc)
 
             await asyncio.gather(*[_check_logo(c) for c in candidates])
 
         # 2. Categorical reasonTag + hookText enrichment (never numeric scores)
+        # Without the logo there is nothing to show the sponsor, so don't pay for hooks.
+        describe = req.mode != "SPONSOR" or any(c.has_logo for c in candidates)
+        words = await _spoken_words(footage_path, meta.has_audio) if describe else []
         try:
             payload = [
                 {
                     "windowId": c.window_id,
                     "startSec": c.start_sec,
                     "endSec": c.end_sec,
-                    "transcript": "",
+                    "transcript": " ".join(w.word for w in words if w.end > c.start_sec and w.start < c.end_sec),
                     "audioSummary": c.audio_summary,
+                    "signal": _SIGNAL_TITLES[c.source_signal],
+                    "sound": c.heard,
                     "framePaths": [str(c.frame_path)] if c.frame_path else [],
                 }
                 for c in candidates
@@ -471,7 +638,7 @@ async def generate_clips(req) -> List[EventClip]:
                 mode=req.mode,
                 brand_name=req.brandName,
                 sponsor_logo_path=sponsor_logo_path,
-            )
+            ) if describe else []
             by_id: Dict[str, Dict[str, Any]] = {str(item.get("windowId")): item for item in tagged}
             for c in candidates:
                 info = by_id.get(c.window_id)
@@ -480,17 +647,16 @@ async def generate_clips(req) -> List[EventClip]:
                 if not (req.mode == "SPONSOR" and c.has_logo):
                     c.reason_tag = info.get("reasonTag", c.reason_tag)
                     c.title = (info.get("title") or c.title).strip() or c.title
-                hook = (info.get("hookText") or "").strip()
-                if hook:
-                    c.hook_text = hook
+                c.hook_text = (info.get("hookText") or "").strip() or None
         except Exception as exc:
             logger.warning("Gemini classify_clip_candidates failed, using signal-only tags: %s", exc)
 
-    chosen = select_non_overlapping(
+    chosen = candidates[: req.maxClips] if watched is not None else select_non_overlapping(
         candidates=candidates,
         max_clips=req.maxClips,
         duration_sec=meta.duration_sec,
         mode=req.mode,
+        backfill=not highlights,
     )
 
     clips_dir = settings.uploads_dir / "clips"
@@ -548,6 +714,7 @@ async def generate_clips(req) -> List[EventClip]:
                 startSec=cand.start_sec,
                 endSec=cand.end_sec,
                 hookText=cand.hook_text,
+                reason=cand.reason,
                 aspectRatio=aspect,
                 reframe=plan.method,
                 clipUrl=config.to_media_url(final_path),

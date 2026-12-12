@@ -10,3 +10,4 @@ pytest>=8.3.0
 static-ffmpeg>=2.7
 mediapipe>=0.10.14
 numpy>=1.26.0
+ai-edge-litert>=2.0

@@ -13,7 +13,8 @@ export type AccountRole = 'BRAND' | 'INFLUENCER';
 export type AuditStatus = 'PENDING' | 'AUDITING' | 'AWAITING_METRICS' | 'VERIFIED' | 'REJECTED' | 'NEEDS_REVIEW';
 // MUSIC_ONLY_FALLBACK: no speech found; spoken rules use the caption where allowed (see Pillar II doc).
 export type PipelineMode = 'TRANSCRIPT_TARGETED' | 'MUSIC_ONLY_FALLBACK';
-export type OfferStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED';
+// WITHDRAWN: the brand took back an offer before the influencer answered (frees its money).
+export type OfferStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'WITHDRAWN';
 export type CampaignStatus = 'OPEN' | 'CLOSED';
 export type SocialPlatform = 'TIKTOK' | 'INSTAGRAM';
 export type LedgerEntryType = 'LOCK' | 'FEE' | 'RELEASE' | 'REFUND';
@@ -238,6 +239,7 @@ export interface EventClip {
   // e.g. "Wait for the drop 🔥", so viewers stop scrolling. The AI suggests it, the user can edit it
   // (PATCH /clips/{id} re-renders), FFmpeg drawtext renders it. Omitted = no hook.
   hookText?: string;
+  reason?: string; // one sentence for the user: why this moment was picked. Omitted = not known
   aspectRatio: AspectRatio;
   reframe: ReframeMethod;
   clipUrl: string;

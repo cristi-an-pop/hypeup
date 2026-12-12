@@ -124,7 +124,8 @@ export class MockApi implements Api {
         const local = `${description} ${targetAudience}`.includes(influencer.zone);
         return {
           influencer,
-          score: Math.min(1, cents(shared / Math.max(1, tags.length) * 0.7 + (local ? 0.15 : 0) + Math.min(0.15, influencer.engagementRatio))),
+          // The api's formula: apps/api/hypeup_api/suggestions.py
+          score: cents(shared / Math.max(1, tags.length) * 0.6 + (local ? 0.15 : 0) + Math.min(1, influencer.engagementRatio / 0.1) * 0.25),
           reasons: [`${shared} of ${tags.length} tags`, influencer.zone, `${percent(influencer.engagementRatio)} engagement`],
         };
       }).filter(row => row.influencer.tags.some(tag => tags.includes(tag))).sort((a, b) => b.score - a.score);
@@ -170,6 +171,16 @@ export class MockApi implements Api {
       return offer;
     });
   }
+  withdrawOffer(id: string) {
+    return this.change((db, user) => {
+      const offer = find(db.offers, id, "offer"), campaign = find(db.campaigns, offer.campaignId, "event");
+      if (campaign.brandId !== user.id) throw new ApiError(403, "FORBIDDEN", "Only the event’s brand can do this.");
+      if (offer.status !== "PENDING") throw new ApiError(409, "OFFER_ANSWERED", "This offer was already answered.");
+      offer.status = "WITHDRAWN";
+      campaign.committedEur = cents(campaign.committedEur - offer.offeredPayoutEur);
+      return offer;
+    });
+  }
 
   async submit(video: File, data: NewSubmission) {
     const duration = await videoLength(video);
@@ -212,6 +223,21 @@ export class MockApi implements Api {
     }, 900);
   }
 
+  review(id: string, approve: boolean) {
+    return this.change((db, user) => {
+      const row = find(db.submissions, id, "video");
+      if (find(db.campaigns, row.campaignId, "event").brandId !== user.id) throw new ApiError(403, "FORBIDDEN", "Only the event’s brand can do this.");
+      if (row.status !== "NEEDS_REVIEW") throw new ApiError(409, "NOT_IN_REVIEW", "This video doesn’t need a review.");
+      const card = db.scorecards.find(entry => entry.submissionId === id)!;
+      const result: RuleResult = approve ? "PASSED" : "FAILED";
+      card.ruleChecks = card.ruleChecks.map(check => check.result === "ERROR"
+        ? { ...check, result, evidence: `${approve ? "Approved" : "Rejected"} by the brand after manual review (${check.evidence})` } : check);
+      row.status = card.status = approve ? "VERIFIED" : "REJECTED";
+      if (approve) this.pay(db, row);
+      return row;
+    });
+  }
+
   ledger(campaignId: string) { return this.query(db => db.ledger.filter(row => row.campaignId === campaignId)); }
   myLedger() {
     return this.query((db, user) => db.ledger.filter(row => row.type === "RELEASE" && row.influencerId === this.profile(db, user).id));
@@ -230,15 +256,15 @@ export class MockApi implements Api {
     return this.change(db => {
       const { campaignId } = find(db.footage, footageId, "footage");
       // Cut from the rehearsal video in advance. The logo is on screen once, so Sponsor mode has one clip.
-      const cuts: [file: string, tag: EventClip["reasonTag"], title: string, startSec: number, hook: string][] = mode === "SPONSOR"
-        ? [["sponsor-1", "SPONSOR_VISIBLE", "VOLT on the stage screen", 18.5, "Spot the VOLT sign ⚡"]]
+      const cuts: [file: string, tag: EventClip["reasonTag"], title: string, startSec: number, hook: string, reason: string][] = mode === "SPONSOR"
+        ? [["sponsor-1", "SPONSOR_VISIBLE", "VOLT on the stage screen", 18.5, "Spot the VOLT sign ⚡", "The VOLT logo is on screen."]]
         : [
-          ["highlight-1", "CROWD_PEAK", "The loudest moment", 18.5, "Wait for it…"],
-          ["highlight-2", "CHORUS_DROP", "The first drop", 6, "This is where it starts"],
-          ["highlight-3", "ARTIST_MOMENT", "The closing moment", 36, "You had to be there"],
+          ["highlight-1", "CROWD_PEAK", "The loudest moment", 18.5, "Wait for it…", "The sound is at its loudest here."],
+          ["highlight-2", "CHORUS_DROP", "The first drop", 6, "This is where it starts", "The music drops for the first time."],
+          ["highlight-3", "ARTIST_MOMENT", "The closing moment", 36, "You had to be there", "The show reaches its closing moment."],
         ];
-      const clips = cuts.map(([file, reasonTag, title, startSec, hookText]): EventClip => ({
-        id: newId("clip"), campaignId, footageId, title, mode, reasonTag, startSec, endSec: startSec + 12, hookText,
+      const clips = cuts.map(([file, reasonTag, title, startSec, hookText, reason]): EventClip => ({
+        id: newId("clip"), campaignId, footageId, title, mode, reasonTag, startSec, endSec: startSec + 12, hookText, reason,
         aspectRatio: "9:16", reframe: mode === "SPONSOR" ? "LOGO_AWARE_CROP" : "FIT_BLUR_PAD", clipUrl: `/demo/${file}.mp4`,
       }));
       db.clips.push(...clips);
