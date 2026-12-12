@@ -16,7 +16,7 @@
 | Git User | Lane | Branch | Task | Updated |
 | :--- | :--- | :--- | :--- | :--- |
 | @Cristian Andrei Pop | All Pillars (SWE 1 / 2 / 3) | `main` | Pillar I aligned; ready to lock 12h closed-loop API spec & scaffold web/api/ai-worker | 2026-12-12 10:37 |
-| @david | Docs / Pillar II | `main` | [2026-12-12 11:30] [@david] P2 requirements + research folder `docs/pillar-2/` (status, implementation research, 3 briefs). P3 draft still in review on `docs/pillar-2-3-requirements` | 2026-12-12 11:30 |
+| @david | Docs / Pillars II–III | `main` | [2026-12-12 12:02] [@david] P2 requirements + research folder `docs/pillar-2/`; P3 requirements first iteration (`docs/pillar-3-marketplace.md`); contract-change proposal (`docs/contracts-proposal-p2-p3.md`) awaiting team review | 2026-12-12 12:02 |
 
 ## Blocked / Needs Sync
 | Git User | Blocker | Needs From | Updated |
