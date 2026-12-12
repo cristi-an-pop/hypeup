@@ -8,7 +8,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from contracts.schemas import AuditScorecard, BlindOffer, Campaign, Influencer, LedgerEntry, Submission, User
+from contracts.schemas import (AuditScorecard, BlindOffer, Campaign, EventClip, Footage, Influencer, LedgerEntry,
+                               Submission, User)
 
 from . import clock, db
 
@@ -163,6 +164,17 @@ class Store:
                           "WHERE o.id = ?", (offer_id,)).fetchone()
         return self._offer(r) if r else None
 
+    def list_offers(self, campaign_ids: list[str] | None = None, influencer_ids: list[str] | None = None) -> list[BlindOffer]:
+        sql, args = "SELECT o.*, i.handle FROM offers o JOIN influencers i ON i.id = o.influencer_id WHERE 1=1", []
+        for column, values in (("o.campaign_id", campaign_ids), ("o.influencer_id", influencer_ids)):
+            if values is not None:
+                if not values:
+                    return []
+                sql += f" AND {column} IN ({','.join('?' * len(values))})"
+                args += values
+        with self.conn() as c:
+            return [self._offer(r) for r in c.execute(sql + " ORDER BY o.created_at DESC", args)]
+
     def offer_in_use(self, offer_id: str) -> bool:
         with self.conn() as c:
             return c.execute("SELECT 1 FROM submissions WHERE offer_id = ? AND status != 'REJECTED'",
@@ -200,6 +212,41 @@ class Store:
         with self.conn() as c:
             r = c.execute("SELECT doc FROM scorecards WHERE submission_id = ?", (submission_id,)).fetchone()
         return AuditScorecard.model_validate_json(r["doc"]) if r else None
+
+    # ---- footage and clips (Pillar I)
+    def insert_footage(self, f: Footage) -> None:
+        with self.conn() as c:
+            c.execute("INSERT INTO footage VALUES (?, ?, ?, ?, ?)",
+                      (f.id, f.campaignId, f.videoUrl, f.durationSec, f.model_dump(mode="json")["uploadedAt"]))
+
+    def get_footage(self, footage_id: str) -> Footage | None:
+        with self.conn() as c:
+            r = c.execute("SELECT * FROM footage WHERE id = ?", (footage_id,)).fetchone()
+        return Footage(id=r["id"], campaignId=r["campaign_id"], videoUrl=r["video_url"], durationSec=r["duration_sec"],
+                       uploadedAt=r["uploaded_at"]) if r else None
+
+    def replace_clips(self, footage_id: str, mode: str, clips: list[EventClip]) -> None:
+        """New clips for one footage and mode replace the previous ones."""
+        with self.conn() as c, db.transaction(c):
+            for r in c.execute("SELECT id, doc FROM clips WHERE footage_id = ?", (footage_id,)).fetchall():
+                if json.loads(r["doc"])["mode"] == mode:
+                    c.execute("DELETE FROM clips WHERE id = ?", (r["id"],))
+            c.executemany("INSERT INTO clips VALUES (?, ?, ?, ?)",
+                          [(k.id, k.campaignId, k.footageId, k.model_dump_json()) for k in clips])
+
+    def save_clip(self, clip: EventClip) -> None:
+        with self.conn() as c:
+            c.execute("UPDATE clips SET doc = ? WHERE id = ?", (clip.model_dump_json(), clip.id))
+
+    def get_clip(self, clip_id: str) -> EventClip | None:
+        with self.conn() as c:
+            r = c.execute("SELECT doc FROM clips WHERE id = ?", (clip_id,)).fetchone()
+        return EventClip.model_validate_json(r["doc"]) if r else None
+
+    def campaign_clips(self, campaign_id: str) -> list[EventClip]:
+        with self.conn() as c:
+            return [EventClip.model_validate_json(r["doc"]) for r in
+                    c.execute("SELECT doc FROM clips WHERE campaign_id = ? ORDER BY rowid", (campaign_id,))]
 
     # ---- seeding
     def is_empty(self) -> bool:

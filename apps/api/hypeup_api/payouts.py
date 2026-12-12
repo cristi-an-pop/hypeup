@@ -55,7 +55,7 @@ def _pay(c: sqlite3.Connection, settings: Settings, sub: sqlite3.Row, camp: sqli
 
     paid_total = c.execute("SELECT COUNT(*) FROM ledger_entries WHERE type = 'RELEASE' AND campaign_id = ?",
                            (camp["id"],)).fetchone()[0]
-    if paid_total >= camp["max_videos"]:
+    if paid_total >= camp["max_videos"] and not from_offer:  # an offer's money and slot were reserved when it was sent
         return Payment("AWAITING_BUDGET")
 
     if from_offer:  # money was set aside when the offer was sent
@@ -113,3 +113,31 @@ def settle(store: Store, settings: Settings, card: AuditScorecard) -> Submission
     except sqlite3.IntegrityError:
         pass  # a concurrent call already settled it; the stored result wins
     return store.get_submission(card.submissionId)
+
+
+def pay_waiting(store: Store, settings: Settings, campaign_id: str) -> int:
+    """After a top-up: pays AWAITING_BUDGET submissions, oldest first, until the money runs out. Returns how many."""
+    paid = 0
+    with store.conn() as c:
+        waiting = [r["id"] for r in c.execute(
+            "SELECT id FROM submissions WHERE campaign_id = ? AND status = 'VERIFIED' AND payout_status = 'AWAITING_BUDGET' "
+            "ORDER BY submitted_at, rowid", (campaign_id,))]
+    for submission_id in waiting:
+        try:
+            with store.conn() as c, db.transaction(c):
+                sub = c.execute("SELECT * FROM submissions WHERE id = ? AND payout_status = 'AWAITING_BUDGET'",
+                                (submission_id,)).fetchone()
+                if sub is None:
+                    continue
+                camp = c.execute("SELECT * FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
+                payment = _pay(c, settings, sub, camp)
+                if payment.status == "AWAITING_BUDGET":
+                    break  # still not enough money; the rest stay waiting too
+                c.execute("UPDATE submissions SET payout_status = ? WHERE id = ?", (payment.status, submission_id))
+                doc = c.execute("SELECT doc FROM scorecards WHERE submission_id = ?", (submission_id,)).fetchone()
+                card = _with_payment(AuditScorecard.model_validate_json(doc["doc"]), payment)
+                c.execute("UPDATE scorecards SET doc = ? WHERE submission_id = ?", (card.model_dump_json(), submission_id))
+                paid += payment.status == "PAID"
+        except sqlite3.IntegrityError:
+            continue  # already paid by a concurrent call
+    return paid

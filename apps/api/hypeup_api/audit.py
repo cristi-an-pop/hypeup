@@ -1,8 +1,8 @@
 """Runs the Pillar II audit for a submission.
 
-AUDIT_MODE=worker (default): POST the submission to the ai-worker (`AI_WORKER_URL/audit`, contracts/api.md). If the
+WORKER_MODE=worker (default): POST the submission to the ai-worker (`AI_WORKER_URL/audit`, contracts/api.md). If the
 worker is unreachable or answers with something that is not a valid scorecard, fall back to the offline mock so the
-stage demo never stalls. AUDIT_MODE=mock: never call the worker.
+stage demo never stalls. WORKER_MODE=mock: never call the worker.
 
 The offline mock checks only what the caption shows (hashtags, disclosure, banned competitors, brand mentions) and
 marks everything else as an offline result in its evidence. It never calls any external service.
@@ -115,7 +115,7 @@ def run_audit(store: Store, settings: Settings, submission_id: str, video_path: 
     store.set_submission_status(submission_id, "AUDITING")
     try:
         card = None
-        if settings.audit_mode == "worker":
+        if settings.worker_mode == "worker":
             try:
                 card = _worker_scorecard(settings, sub, campaign, video_path)
             except Exception as error:  # unreachable worker, timeout, bad answer: keep the demo going

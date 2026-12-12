@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from contracts.schemas import TAGS, Campaign, Influencer, User
 
-from . import events, submissions
+from . import clips, events, offers, submissions, suggestions
 from .auth import current_user, get_store, make_token
 from .config import Settings
 from .errors import ApiError, install, not_found
@@ -68,6 +68,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(events.router)
     app.include_router(submissions.router)
+    app.include_router(offers.router)
+    app.include_router(suggestions.router)
+    app.include_router(clips.router)
 
     # ---- events: list and read (create, edit, close in events.py)
     @app.get("/campaigns", response_model=list[Campaign], response_model_exclude_none=True)

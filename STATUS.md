@@ -18,7 +18,7 @@
 | Git User | Lane | Branch | Task | Updated |
 | :--- | :--- | :--- | :--- | :--- |
 | @Cristian Andrei Pop | All Pillars (SWE 1 / 2 / 3) | `main` | Pillar I aligned; ready to lock 12h closed-loop API spec & scaffold web/api/ai-worker | 2026-12-12 10:37 |
-| @david | SWE 2 — Backend API | `main` | [2026-12-12 13:43] [@david] M1 done: create/edit/close events with held budget, `POST /submissions` + background audit (ai-worker, offline fallback), payout with fee/limit/budget checks, ledger routes; 27 tests pass. Cristian: the api sends `{submission, rules, videoPath}` to `/audit`. Next: M2 (offers, top-up, suggestions, clips) | 2026-12-12 13:43 |
+| @david | SWE 2 — Backend API | `main` | [2026-12-12 13:49] [@david] M2 done: offers + budget warning, top-up, tag/influencer suggestions, footage + clips (worker `/clips`, `/render-clip`, offline rehearsal clips), `scripts/dev.sh`; 39 tests pass. Cristian: worker should provide `run.sh` and write clips under `uploads/`. Next: M3 (views re-check, README for judges) | 2026-12-12 13:49 |
 
 ## Blocked / Needs Sync
 | Git User | Blocker | Needs From | Updated |

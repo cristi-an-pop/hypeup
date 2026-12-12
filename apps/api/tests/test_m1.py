@@ -1,6 +1,6 @@
 """Milestone M1: events, submissions, the audit (offline check or a faked worker), payouts and the ledger.
 
-No test reaches the network: AUDIT_MODE is "mock", and worker-mode tests replace httpx.post with a fake.
+No test reaches the network: WORKER_MODE is "mock", and worker-mode tests replace httpx.post with a fake.
 """
 import json
 import sqlite3
@@ -25,7 +25,7 @@ MP4 = b"\x00\x00\x00\x18ftypmp42" + b"0" * 256
 
 def make(tmp_path, **overrides):
     options = dict(database_path=tmp_path / "test.db", uploads_dir=tmp_path / "uploads", token_secret="test",
-                   audit_mode="mock", platform_fee_pct=Decimal("10"))
+                   worker_mode="mock", platform_fee_pct=Decimal("10"))
     settings = Settings(**{**options, **overrides})
     app = create_app(settings)
     return TestClient(app), app
@@ -219,13 +219,13 @@ def test_unreachable_worker_falls_back_to_offline_check(tmp_path, monkeypatch):
     def refuse(*args, **kwargs):
         raise httpx.ConnectError("worker down")
     monkeypatch.setattr(audit.httpx, "post", refuse)
-    client, _ = make(tmp_path, audit_mode="worker")
+    client, _ = make(tmp_path, worker_mode="worker")
     sub_id = submit(client, "usr_inf_andrei").json()["id"]
     assert client.get(f"/submissions/{sub_id}", headers=auth(client, "usr_inf_andrei")).json()["status"] == "VERIFIED"
 
 
 def test_worker_result_is_used(tmp_path, monkeypatch):
-    client, app = make(tmp_path, audit_mode="worker")
+    client, app = make(tmp_path, worker_mode="worker")
     sent = {}
 
     def fake_worker(url, json, timeout):

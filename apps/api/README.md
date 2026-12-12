@@ -2,6 +2,7 @@
 
 > [2026-12-12 13:35] [@david] Milestone M0: scaffold, database, seed from `contracts/fixtures/`, demo login, read routes. Routes follow `contracts/api.md`; plan in `docs/team-plan.md` (tasks A1–A11).
 > [2026-12-12 13:43] [@david] Milestone M1: create, edit and close events; video submissions with the audit; payout transaction; ledger routes. 27 tests.
+> [2026-12-12 13:49] [@david] Milestone M2: offers with the budget check, top-up that pays waiting videos, tag and influencer suggestions, footage and clips, `scripts/dev.sh`. `AUDIT_MODE` renamed `WORKER_MODE` (covers every worker call). 39 tests.
 
 ## Run
 
@@ -42,13 +43,22 @@ The database is `hypeup.db` at the repo root (`DATABASE_URL`); it is created and
 | `POST /submissions` (multipart `video` + `data` JSON) | Influencer only, `.mp4` up to 100 MB. Returns `PENDING`; the audit runs in the background |
 | `GET /submissions/{id}`, `GET /submissions/{id}/scorecard` | The influencer who sent it and the event's brand. Scorecard is `404` until the audit finishes |
 | `GET /influencers/me/ledger` | The influencer's `RELEASE` rows (wallet history) |
+| `POST /offers`, `GET /offers` (`?campaignId=`), `POST /offers/{id}/accept`, `/decline` | Sending sets the price aside (`committedEur`); `409 BUDGET_EXHAUSTED` with `freeEur`/`neededEur` if it doesn't fit, `OFFER_PENDING` if one is waiting, `LIMIT_REACHED` if the influencer is already paid the maximum. Declining frees the money |
+| `POST /campaigns/{id}/top-up` | `{amountEur, addVideos?}`: another `LOCK`, then pays `AWAITING_BUDGET` videos oldest first |
+| `POST /suggestions/tags` | Worker `/suggest-tags`; offline: keyword match on the predefined tags (English and Romanian words) |
+| `GET /campaigns/{id}/suggested-influencers` | Shared tags (60%), a city named in the event text (15%), engagement (25%), with reasons |
+| `POST /campaigns/{id}/footage` (multipart `video`) | Duration from ffprobe, or from the MP4 header if FFmpeg is missing |
+| `POST /footage/{id}/clips` | `{mode, aspectRatio?, maxClips?}` → worker `/clips` (Sponsor mode also sends `brandName` and `sponsorLogoPath`). Offline: the rehearsal clips in `uploads/demo/`, titled "(offline)"; `503 WORKER_UNAVAILABLE` if none fit |
+| `GET /campaigns/{id}/clips`, `PATCH /clips/{id}` | Hook or trim edit (7–15 s); re-rendered by the worker's `/render-clip`, or saved without re-rendering when it is offline |
 
-**Audit.** With `AUDIT_MODE=worker` (default) the api sends `{submission, rules, videoPath}` to `AI_WORKER_URL/audit`. If the worker is down, slow (`AUDIT_TIMEOUT_SEC`, default 180) or answers with an invalid scorecard, it uses the **offline check** instead, so the demo never stalls. `AUDIT_MODE=mock` never calls the worker. The offline check reads only the caption: missing hashtags, no `#ad`/partnership disclosure or a banned competitor fail; the rest is marked "offline check" in the evidence. It calls no external service.
+**Run everything.** `scripts/dev.sh` starts the api, plus the worker and the web app once they have `services/ai-worker/run.sh` and `apps/web/package.json`; `scripts/dev.sh --reset` restores the demo start state first. It unzips the rehearsal media into `uploads/demo/` the first time.
+
+**Audit.** With `WORKER_MODE=worker` (default) the api sends `{submission, rules, videoPath}` to `AI_WORKER_URL/audit`. If the worker is down, slow (`AUDIT_TIMEOUT_SEC`, default 180) or answers with an invalid scorecard, it uses the **offline check** instead, so the demo never stalls. `WORKER_MODE=mock` never calls the worker. The offline check reads only the caption: missing hashtags, no `#ad`/partnership disclosure or a banned competitor fail; the rest is marked "offline check" in the evidence. It calls no external service.
 
 **Payout.** When a video passes, one database transaction takes its price from the held budget (an accepted offer's price, or the event's price per video), pays the influencer the price minus `PLATFORM_FEE_PCT` (`RELEASE`) and records the fee (`FEE`). If the influencer reached `maxVideosPerInfluencer` the result is `LIMIT_REACHED`; if the money or the number of videos is used up, `AWAITING_BUDGET`. A second payment for the same submission is impossible (unique index).
 
-Errors use `{"error": {"code", "message", "details"?}}`. Codes so far: `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `VALIDATION_ERROR`, `UNKNOWN_USER`, `EVENT_CLOSED`, `BUDGET_EXHAUSTED`, `OFFER_NOT_ACCEPTED`, `OFFER_USED`, `UNSUPPORTED_FILE`, `FILE_TOO_LARGE`, `EMPTY_FILE`. Money is stored in integer cents and returned as EUR numbers; dates are ISO 8601 UTC.
+Errors use `{"error": {"code", "message", "details"?}}`. Codes so far: `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `VALIDATION_ERROR`, `UNKNOWN_USER`, `EVENT_CLOSED`, `BUDGET_EXHAUSTED`, `OFFER_NOT_ACCEPTED`, `OFFER_USED`, `UNSUPPORTED_FILE`, `FILE_TOO_LARGE`, `EMPTY_FILE`, `OFFER_PENDING`, `OFFER_ANSWERED`, `LIMIT_REACHED`, `UNREADABLE_VIDEO`, `WORKER_UNAVAILABLE`. Money is stored in integer cents and returned as EUR numbers; dates are ISO 8601 UTC.
 
 ## Settings
 
-Read from the environment or the repo-root `.env`: `DATABASE_URL`, `AI_WORKER_URL`, `AUDIT_MODE`, `AUDIT_TIMEOUT_SEC`, `PLATFORM_FEE_PCT`, `METRICS_RECHECK_MAX_DAYS`, `METRICS_RECHECK_INTERVAL_HOURS`, and optionally `API_TOKEN_SECRET` (signs demo tokens), `API_CORS_ORIGINS` (default `http://localhost:3000`), `API_PORT` (default 8000). The api never needs the Gemini, Deepgram or Apify keys except Apify for the views re-check, which is not built yet.
+Read from the environment or the repo-root `.env`: `DATABASE_URL`, `AI_WORKER_URL`, `WORKER_MODE`, `AUDIT_TIMEOUT_SEC`, `CLIPS_TIMEOUT_SEC`, `PLATFORM_FEE_PCT`, `METRICS_RECHECK_MAX_DAYS`, `METRICS_RECHECK_INTERVAL_HOURS`, and optionally `API_TOKEN_SECRET` (signs demo tokens), `API_CORS_ORIGINS` (default `http://localhost:3000`), `API_PORT` (default 8000). The api never needs the Gemini, Deepgram or Apify keys except Apify for the views re-check, which is not built yet.

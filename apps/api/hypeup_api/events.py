@@ -11,7 +11,7 @@ from pydantic import AnyHttpUrl, AwareDatetime, BaseModel, Field, ValidationErro
 
 from contracts.schemas import Campaign, CampaignRules, LedgerEntry, Submission, Tag, User
 
-from . import clock, db, uploads
+from . import clock, db, payouts, uploads
 from .auth import brand_user, current_user, get_store
 from .errors import ApiError, forbidden, not_found
 from .store import Store, new_id
@@ -97,6 +97,27 @@ def change_event(campaign_id: str, change: EventChange, user: User = Depends(bra
         raise ApiError(409, "BUDGET_EXHAUSTED", "Not enough money held for this change: top up first",
                        {"freeEur": float(campaign.escrowRemainingEur), "neededEur": float(needed)})
     store.update_campaign_terms(campaign_id, max_videos, db.cents(price), clock.iso(ends_at))
+    return store.get_campaign(campaign_id)
+
+
+class TopUp(BaseModel):
+    amountEur: Decimal = Field(gt=0, max_digits=9, decimal_places=2)
+    addVideos: int = Field(default=0, ge=0, le=1000)
+
+
+@router.post("/campaigns/{campaign_id}/top-up", response_model=Campaign, response_model_exclude_none=True)
+def top_up(campaign_id: str, body: TopUp, request: Request, user: User = Depends(brand_user),
+           store: Store = Depends(get_store)) -> Campaign:
+    """Adds money (another LOCK) and optionally more videos, then pays videos that passed while the budget was empty."""
+    campaign = owned_campaign(store, campaign_id, user)
+    if campaign.status != "OPEN":
+        raise ApiError(409, "EVENT_CLOSED", "The event is closed")
+    amount = db.cents(body.amountEur)
+    with store.conn() as c, db.transaction(c):
+        c.execute("UPDATE campaigns SET budget_cents = budget_cents + ?, escrow_remaining_cents = escrow_remaining_cents + ?, "
+                  "max_videos = max_videos + ? WHERE id = ?", (amount, amount, body.addVideos, campaign_id))
+        store._ledger(c, campaign_id, "LOCK", amount, clock.iso(clock.now()))
+    payouts.pay_waiting(store, request.app.state.settings, campaign_id)
     return store.get_campaign(campaign_id)
 
 
