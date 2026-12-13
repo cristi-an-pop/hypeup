@@ -140,25 +140,40 @@ class CampaignRules(BaseModel):
         return self
 
 
+class EventRule(BaseModel):
+    """Another rule of an event: its own checks, price, number of videos and money. Money never moves between rules."""
+    id: str
+    name: str
+    maxVideos: Annotated[int, Field(ge=1)]
+    payoutPerVideoEur: Annotated[Eur, Field(gt=0)]  # gross price per video, before the platform fee
+    budgetEur: Eur  # maxVideos x payoutPerVideoEur at creation, plus top-ups of this rule
+    escrowRemainingEur: Eur  # 0..budgetEur, not yet paid out
+    committedEur: Eur = Decimal("0")  # held for this rule's PENDING/ACCEPTED offers not yet paid
+    rules: CampaignRules
+
+
 class Campaign(BaseModel):
     """The "event" a brand creates (Pillar III). Only BRAND accounts create them."""
     id: str
     brandId: str  # User.id of the owning brand
     orgName: str
     logoUrl: str
+    coverUrl: Optional[str] = None  # banner chosen by the brand; None = the web shows a default picture
     title: str
     description: str
     websiteUrl: str
     targetAudience: Optional[str] = None
     tags: List[Tag]
     status: CampaignStatus = "OPEN"
-    budgetEur: Eur  # everything the brand paid in: maxVideos x payoutPerVideoEur at creation, plus top-ups
+    budgetEur: Eur  # everything the brand paid in, over all rules: maxVideos x payoutPerVideoEur at creation, plus top-ups
     escrowRemainingEur: Eur  # 0..budgetEur, not yet paid out
     committedEur: Eur = Decimal("0")  # held for PENDING/ACCEPTED offers not yet paid; free = escrowRemaining - committed
     maxVideos: Annotated[int, Field(ge=1)]
     maxVideosPerInfluencer: Annotated[int, Field(ge=1)] = 1  # enforced when a submission is VERIFIED
     payoutPerVideoEur: Annotated[Eur, Field(gt=0)]  # gross price per video, before the platform fee
     rules: CampaignRules
+    ruleName: Optional[str] = None  # maxVideos, payoutPerVideoEur and rules above are the first rule's; this is its name
+    extraRules: List[EventRule] = []  # the event's other rules; the first rule's money = the event's totals minus theirs
     createdAt: IsoDateTime
     endsAt: IsoDateTime  # no new submissions or offers after it; then CLOSED and unused budget refunded
 
@@ -212,6 +227,7 @@ class BlindOffer(BaseModel):
     status: OfferStatus
     createdAt: IsoDateTime
     videoCount: Annotated[int, Field(ge=1)] = 1  # videos the offer pays for
+    ruleId: Optional[str] = None  # EventRule the offer is for and paid from; absent = the event's first rule
     videosPaid: Count = 0  # complete when videosPaid == videoCount
 
     @model_validator(mode="after")
@@ -264,6 +280,7 @@ class Submission(BaseModel):
     campaignId: str
     influencerId: str
     offerId: Optional[str] = None  # accepted BlindOffer this video fulfils
+    ruleId: Optional[str] = None  # EventRule the video was made for; absent = the event's first rule
     platform: SocialPlatform
     videoUrl: str
     postUrl: Optional[str] = None  # absent = metrics rule SKIPPED
@@ -428,6 +445,11 @@ class ReframeGeometry(BaseModel):
     cropTrack: List[CropKeyframe] = Field(default_factory=list)
 
 
+# How long a clip may be, in seconds.
+MIN_CLIP_SEC = 0.5
+MAX_CLIP_SEC = 60.0
+
+
 class EventClip(BaseModel):
     id: str
     campaignId: str
@@ -435,7 +457,7 @@ class EventClip(BaseModel):
     title: str
     mode: ClipMode
     reasonTag: ClipReasonTag
-    startSec: Annotated[float, Field(ge=0)]  # in the footage; endSec - startSec is 3..60 (AI picks 7..15)
+    startSec: Annotated[float, Field(ge=0)]  # in the footage; endSec - startSec is 0.5..60 (AI picks 7..15)
     endSec: float
     # Hook (P I sheet item 5, "hooks at the beginning"): a short text burned over the first 1-3 s of the clip,
     # e.g. "Wait for the drop", so viewers stop scrolling. The AI suggests it, the user can edit it
@@ -459,8 +481,8 @@ class EventClip(BaseModel):
     @model_validator(mode="after")
     def _length(self):
         length = self.endSec - self.startSec
-        if not 3.0 - 0.05 <= length <= 60.0 + 0.05:
-            raise ValueError(f"clip length {length:.2f}s must be 3..60s")
+        if not MIN_CLIP_SEC - 0.05 <= length <= MAX_CLIP_SEC + 0.05:
+            raise ValueError(f"clip length {length:.2f}s must be {MIN_CLIP_SEC:g}..{MAX_CLIP_SEC:g}s")
         return self
 
 

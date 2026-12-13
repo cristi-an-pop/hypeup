@@ -1,253 +1,246 @@
 "use client";
 
-import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { MagnifyingGlassMinus, MagnifyingGlassPlus } from "@phosphor-icons/react";
 import type { EventClip } from "@contracts/types";
+import { groupBySearch, MANUAL_GROUP } from "@/lib/clip-groups";
 import { clock } from "@/lib/format";
-import { clamp, collectTimelineBrandSpans } from "@/lib/xray";
+import { dragSpan, resizeSpan, stackRows, type Span } from "@/lib/timeline";
+import { clamp, collectTimelineBrands } from "@/lib/xray";
 
-export interface ClipTimelineProps {
+/** Height of a clip on a lane, with the space under it. */
+const ROW_PX = 34;
+const RULER_PX = 24;
+const BRAND_PX = 22;
+/** A finger or mouse that moved less than this clicked. */
+const CLICK_PX = 5;
+/** Space between two times on the ruler, in seconds. */
+const TICKS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600];
+
+type Drag = { originX: number; moved: boolean; span: Span } & (
+  | { kind: "resize"; clip: EventClip; edge: "start" | "end" }
+  | { kind: "new"; originSec: number }
+);
+
+/** A moment to a tenth of a second, to place a clip's edge. */
+const exact = (sec: number) => `${Math.floor(sec / 60)}:${(sec % 60).toFixed(1).padStart(4, "0")}`;
+
+/**
+ * The recording under the video. One lane per kind of clip. Drag a clip's edge to make it longer or shorter, or drag
+ * across an empty part of any lane to make a clip by hand.
+ */
+export function ClipTimeline({ durationSec, currentTimeSec, clips, selectedClipId, disabled = false, controls, onSeek, onSelectClip, onResize, onCreate }: {
   durationSec: number;
   currentTimeSec: number;
   clips: EventClip[];
   selectedClipId?: string;
   disabled?: boolean;
+  /** Shown at the start of the row above the lanes. */
+  controls?: ReactNode;
   onSeek: (sec: number) => void;
   onSelectClip: (clip: EventClip) => void;
-  onCommitTrim: (clipId: string, startSec: number, endSec: number) => void;
-  onCreateAt: (startSec: number) => void;
-}
-
-type DragState = {
-  clipId: string;
-  edge: "start" | "end" | "move";
-  originX: number;
-  origStart: number;
-  origEnd: number;
-  startSec: number;
-  endSec: number;
-};
-
-const MIN_SPAN = 3;
-const MAX_SPAN = 60;
-
-export function ClipTimeline({
-  durationSec,
-  currentTimeSec,
-  clips,
-  selectedClipId,
-  disabled = false,
-  onSeek,
-  onSelectClip,
-  onCommitTrim,
-  onCreateAt,
-}: ClipTimelineProps) {
-  const safeDuration = Math.max(durationSec, ...clips.map(c => c.endSec), 10);
+  onResize: (clip: EventClip, span: Span) => void;
+  onCreate: (span: Span) => void;
+}) {
+  const duration = Math.max(durationSec, 1);
+  const maxZoom = Math.max(1, duration / Math.max(4, duration / 60));
+  const viewRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
+  /** The moment that stays in place while zooming, and how far from the left of the view it is. */
+  const anchor = useRef<{ sec: number; x: number } | null>(null);
+  const [zoom, setZoom] = useState(1);
   const [scrubbing, setScrubbing] = useState(false);
-  const [drag, setDrag] = useState<DragState | null>(null);
-
-  const brandSpans = useMemo(() => collectTimelineBrandSpans(clips), [clips]);
-
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const brands = useMemo(() => collectTimelineBrands(clips), [clips]);
+  const lanes = useMemo(() => {
+    const groups = groupBySearch(clips);
+    return (groups.some(group => group.key === MANUAL_GROUP.key) ? groups : [...groups, { ...MANUAL_GROUP, clips: [] }])
+      .map(group => ({ ...group, rows: stackRows(group.clips) }));
+  }, [clips]);
   const ticks = useMemo(() => {
-    const count = 6;
-    const step = safeDuration / count;
-    return Array.from({ length: count + 1 }, (_, i) => ({
-      sec: Math.min(safeDuration, i * step),
-      pct: (i / count) * 100,
-    }));
-  }, [safeDuration]);
+    const step = TICKS.find(sec => sec >= duration / zoom / 7) ?? 7200;
+    return Array.from({ length: Math.floor(duration / step) + 1 }, (_, index) => index * step);
+  }, [duration, zoom]);
 
-  const toSeconds = (clientX: number) => {
-    const rect = trackRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return 0;
-    const ratio = clamp((clientX - rect.left) / rect.width, 0, 1);
-    return Math.round(ratio * safeDuration * 100) / 100;
+  /** Zooms around the mouse, or around the playhead when the buttons are used. */
+  function zoomTo(next: number, clientX?: number) {
+    const view = viewRef.current;
+    if (!view) return;
+    const playhead = (currentTimeSec / duration) * view.scrollWidth - view.scrollLeft;
+    const x = clientX !== undefined ? clientX - view.getBoundingClientRect().left
+      : playhead >= 0 && playhead <= view.clientWidth ? playhead : view.clientWidth / 2;
+    anchor.current = { sec: ((view.scrollLeft + x) / view.scrollWidth) * duration, x };
+    setZoom(clamp(next, 1, maxZoom));
+  }
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (view && anchor.current) view.scrollLeft = (anchor.current.sec / duration) * view.scrollWidth - anchor.current.x;
+    anchor.current = null;
+  }, [zoom, duration]);
+
+  // Ctrl + wheel (or a trackpad pinch) zooms. React listens passively, which can't stop the page itself from zooming.
+  const onWheel = useRef((_: WheelEvent) => {});
+  onWheel.current = event => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    zoomTo(zoom * Math.exp(-event.deltaY / 300), event.clientX);
   };
+  useEffect(() => {
+    const view = viewRef.current;
+    const listen = (event: WheelEvent) => onWheel.current(event);
+    view?.addEventListener("wheel", listen, { passive: false });
+    return () => view?.removeEventListener("wheel", listen);
+  }, []);
 
-  function handleRulerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setScrubbing(true);
-    onSeek(toSeconds(event.clientX));
+  // While zoomed in, the view follows the playhead when it leaves the screen.
+  const holding = scrubbing || Boolean(drag);
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || holding) return;
+    const x = (currentTimeSec / duration) * view.scrollWidth;
+    if (x < view.scrollLeft || x > view.scrollLeft + view.clientWidth) view.scrollLeft = x - view.clientWidth * 0.1;
+  }, [currentTimeSec, duration, holding]);
+
+  const secondsAt = (clientX: number) => {
+    const rect = trackRef.current?.getBoundingClientRect();
+    return rect?.width ? clamp((clientX - rect.left) / rect.width, 0, 1) * duration : 0;
+  };
+  const percent = (sec: number) => clamp((sec / duration) * 100, 0, 100);
+  const place = ({ startSec, endSec }: Span) => ({ left: `${percent(startSec)}%`, width: `${percent(endSec) - percent(startSec)}%` });
+  /** Scrolls on when a drag goes past the side of a zoomed-in timeline. */
+  function scrollPast(clientX: number) {
+    const view = viewRef.current;
+    if (!view) return;
+    const { left, right } = view.getBoundingClientRect();
+    view.scrollLeft += clamp(Math.max(0, clientX - right) + Math.min(0, clientX - left), -24, 24);
   }
 
-  function handleRulerMove(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!scrubbing) return;
-    onSeek(toSeconds(event.clientX));
-  }
-
-  function handleRulerUp(event: ReactPointerEvent<HTMLDivElement>) {
-    if (!scrubbing) return;
-    setScrubbing(false);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-  }
-
-  function startDrag(event: ReactPointerEvent<HTMLElement>, clip: EventClip, edge: DragState["edge"]) {
-    if (disabled) return;
+  function begin(event: PointerEvent<HTMLElement>, next: Drag) {
+    if (disabled || event.button !== 0) return;
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
-    onSelectClip(clip);
-    setDrag({
-      clipId: clip.id,
-      edge,
-      originX: event.clientX,
-      origStart: clip.startSec,
-      origEnd: clip.endSec,
-      startSec: clip.startSec,
-      endSec: clip.endSec,
-    });
+    setDrag(next);
   }
-
-  function moveDrag(event: ReactPointerEvent<HTMLElement>) {
-    if (!drag) return;
-    const rect = trackRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return;
-    const deltaSec = ((event.clientX - drag.originX) / rect.width) * safeDuration;
-    let nextStart = drag.origStart;
-    let nextEnd = drag.origEnd;
-
-    if (drag.edge === "start") {
-      const minStart = Math.max(0, drag.origEnd - MAX_SPAN);
-      const maxStart = Math.max(0, drag.origEnd - MIN_SPAN);
-      nextStart = clamp(drag.origStart + deltaSec, minStart, maxStart);
-    } else if (drag.edge === "end") {
-      const minEnd = Math.min(safeDuration, drag.origStart + MIN_SPAN);
-      const maxEnd = Math.min(safeDuration, drag.origStart + MAX_SPAN);
-      nextEnd = clamp(drag.origEnd + deltaSec, minEnd, maxEnd);
-    } else {
-      const span = drag.origEnd - drag.origStart;
-      nextStart = clamp(drag.origStart + deltaSec, 0, Math.max(0, safeDuration - span));
-      nextEnd = nextStart + span;
-    }
-
-    setDrag(prev => prev ? {
-      ...prev,
-      startSec: Math.round(nextStart * 100) / 100,
-      endSec: Math.round(nextEnd * 100) / 100,
-    } : null);
+  const spanAt = (drag: Drag, sec: number) => drag.kind === "new" ? dragSpan(drag.originSec, sec, duration) : resizeSpan(drag.clip, drag.edge, sec, duration);
+  function move(event: PointerEvent<HTMLElement>) {
+    if (!drag || (!drag.moved && Math.abs(event.clientX - drag.originX) < CLICK_PX)) return;
+    scrollPast(event.clientX);
+    const sec = secondsAt(event.clientX);
+    const span = spanAt(drag, sec);
+    setDrag({ ...drag, moved: true, span });
+    // Show the frame the edge is on, so it can be placed by eye.
+    const atStart = drag.kind === "new" ? sec < drag.originSec : drag.edge === "start";
+    onSeek(atStart ? span.startSec : span.endSec);
   }
-
-  function finishDrag(event: ReactPointerEvent<HTMLElement>) {
+  function end(event: PointerEvent<HTMLElement>) {
     if (!drag) return;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    const { clipId, origStart, origEnd, startSec, endSec } = drag;
     setDrag(null);
-    if (Math.abs(startSec - origStart) > 0.08 || Math.abs(endSec - origEnd) > 0.08) {
-      onCommitTrim(clipId, startSec, endSec);
-    }
+    if (event.type === "pointercancel") return;
+    const span = spanAt(drag, secondsAt(event.clientX));
+    if (drag.kind === "new") {
+      if (drag.moved) onCreate(span);
+      else onSeek(drag.originSec);
+    } else if (!drag.moved) onSelectClip(drag.clip);
+    else if (Math.abs(span.startSec - drag.clip.startSec) > 0.05 || Math.abs(span.endSec - drag.clip.endSec) > 0.05) onResize(drag.clip, span);
+  }
+  // On the lanes only: a drag that starts on a clip's edge bubbles up to its lane.
+  const dragging = { onPointerMove: move, onPointerUp: end, onPointerCancel: end };
+
+  const active = drag?.moved ? drag : null;
+  const draft = active?.kind === "new" ? active.span : null;
+  const laneHeight = (lane: (typeof lanes)[number]) => {
+    const used = Math.max(1, ...lane.rows.map(row => row + 1));
+    return Math.max(used, draft && lane.key === MANUAL_GROUP.key ? draftRow(lane) + 1 : 0) * ROW_PX + 4;
+  };
+  /** The first row of the lane with room for the clip being drawn. */
+  function draftRow(lane: (typeof lanes)[number]) {
+    let row = 0;
+    while (draft && lane.clips.some((clip, index) => lane.rows[index] === row && clip.startSec < draft.endSec && clip.endSec > draft.startSec)) row++;
+    return row;
   }
 
-  const playheadPct = clamp((currentTimeSec / safeDuration) * 100, 0, 100);
+  return <div className="studio-timeline" role="group" aria-label="Timeline">
+    <div className="between timeline-head">
+      <div className="row">
+        {controls}
+        <span className="muted transport-clock">{clock(currentTimeSec)} / {clock(duration)}</span>
+      </div>
+      <div className="row tight" role="group" aria-label="Zoom">
+        <button type="button" className="button small timeline-zoom" aria-label="Zoom out" title="Zoom out" disabled={zoom <= 1} onClick={() => zoomTo(zoom / 2)}><MagnifyingGlassMinus size={17} aria-hidden /></button>
+        <button type="button" className="text-button timeline-fit" title="Show the whole recording" disabled={zoom <= 1} onClick={() => zoomTo(1)}>Fit</button>
+        <button type="button" className="button small timeline-zoom" aria-label="Zoom in" title="Zoom in (or Ctrl + scroll)" disabled={zoom >= maxZoom} onClick={() => zoomTo(zoom * 2)}><MagnifyingGlassPlus size={17} aria-hidden /></button>
+      </div>
+    </div>
 
-  return (
-    <section className="panel studio-timeline" aria-label="Source timeline">
-      <div className="between timeline-head">
-        <span className="muted">
-          Source timeline · {clock(currentTimeSec)} / {clock(safeDuration)}
-        </span>
-        <span className="muted">Drag clip edges to trim (3–60 s) · Double-click empty lane to add clip</span>
+    <div className="timeline-body">
+      <div className="timeline-names">
+        <span style={{ height: RULER_PX }} />
+        {lanes.map(lane => <span key={lane.key} className="lane-label" title={lane.label} style={{ height: laneHeight(lane) }}><span>{lane.label}</span></span>)}
+        {brands.map(brand => <span key={brand.label} className={brand.isCompetitor ? "lane-label rival" : "lane-label"} style={{ height: BRAND_PX }}
+          title={brand.isCompetitor ? `${brand.label}: on this event’s list of competitors` : `${brand.label} seen in the video`}><span>{brand.label}</span></span>)}
       </div>
 
-      <div ref={trackRef} className="timeline-tracks">
-        <div
-          className="timeline-ruler"
-          role="slider"
-          aria-label="Playhead position"
-          aria-valuemin={0}
-          aria-valuemax={Math.round(safeDuration)}
-          aria-valuenow={Math.round(currentTimeSec)}
-          tabIndex={0}
-          onKeyDown={e => {
-            if (e.key === "ArrowLeft") { e.preventDefault(); onSeek(Math.max(0, currentTimeSec - 1)); }
-            if (e.key === "ArrowRight") { e.preventDefault(); onSeek(Math.min(safeDuration, currentTimeSec + 1)); }
-          }}
-          onPointerDown={handleRulerDown}
-          onPointerMove={handleRulerMove}
-          onPointerUp={handleRulerUp}
-        >
-          {ticks.map((tick, idx) => (
-            <span key={idx} className="timeline-tick" style={{ left: `${tick.pct}%` }}>
-              {clock(tick.sec)}
+      <div ref={viewRef} className="timeline-view">
+        <div ref={trackRef} className={active ? "timeline-tracks dragging" : "timeline-tracks"} style={{ width: `${zoom * 100}%` }}>
+          <div className="timeline-ruler" style={{ height: RULER_PX }} role="slider" aria-label="Position in the recording" tabIndex={0}
+            aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(currentTimeSec)} aria-valuetext={clock(currentTimeSec)}
+            onKeyDown={event => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              onSeek(clamp(currentTimeSec + (event.key === "ArrowLeft" ? -1 : 1), 0, duration));
+            }}
+            onPointerDown={event => {
+              event.currentTarget.setPointerCapture(event.pointerId);
+              setScrubbing(true);
+              onSeek(secondsAt(event.clientX));
+            }}
+            onPointerMove={event => { if (scrubbing) { scrollPast(event.clientX); onSeek(secondsAt(event.clientX)); } }}
+            onPointerUp={() => setScrubbing(false)} onPointerCancel={() => setScrubbing(false)}>
+            {ticks.map(sec => <span key={sec} className="timeline-tick" style={{ left: `${percent(sec)}%`, transform: `translateX(-${percent(sec)}%)` }}>{clock(sec)}</span>)}
+          </div>
+
+          {lanes.map(lane => {
+            const manual = lane.key === MANUAL_GROUP.key;
+            return <div key={lane.key} className="timeline-lane timeline-clips" aria-label={lane.label} role="group" style={{ height: laneHeight(lane) }}
+              onPointerDown={event => {
+                if (event.target !== event.currentTarget) return;
+                const originSec = secondsAt(event.clientX);
+                begin(event, { kind: "new", originX: event.clientX, originSec, moved: false, span: { startSec: originSec, endSec: originSec } });
+              }} {...dragging}>
+              {manual && !lane.clips.length && !draft && <span className="lane-empty">Drag here to make a clip</span>}
+              {lane.clips.map((clip, index) => {
+                const held = drag?.kind === "resize" && drag.clip.id === clip.id;
+                const span = held ? drag.span : clip;
+                const handle = (edge: "start" | "end") => <span className={`trim-handle ${edge}`} title="Drag to make the clip longer or shorter"
+                  onPointerDown={event => begin(event, { kind: "resize", clip, edge, originX: event.clientX, moved: false, span: { startSec: clip.startSec, endSec: clip.endSec } })} />;
+                return <div key={clip.id} style={{ ...place(span), top: lane.rows[index] * ROW_PX + 4 }}
+                  className={`timeline-clip${clip.id === selectedClipId ? " selected" : ""}${manual ? " manual" : ""}${held ? " held" : ""}`}>
+                  <button type="button" className="timeline-clip-label" aria-pressed={clip.id === selectedClipId}
+                    title={`${clip.title} · ${clock(span.startSec)}–${clock(span.endSec)}`} onClick={() => onSelectClip(clip)}>{(span.endSec - span.startSec).toFixed(1)}s · {clip.title}</button>
+                  {handle("start")}{handle("end")}
+                </div>;
+              })}
+              {manual && draft && <div className="timeline-clip held drafting" style={{ ...place(draft), top: draftRow(lane) * ROW_PX + 4 }}>
+                <span className="timeline-clip-label">New clip</span>
+              </div>}
+            </div>;
+          })}
+
+          {brands.map(brand => <div key={brand.label} className="timeline-lane" style={{ height: BRAND_PX }} role="group" aria-label={`${brand.label} in the video`}>
+            {brand.spans.map(span => <button key={span.startSec} type="button" className={brand.isCompetitor ? "brand-span rival" : "brand-span"} style={place(span)}
+              title={`${brand.label} · ${clock(span.startSec)}–${clock(span.endSec)}`} aria-label={`${brand.label} at ${clock(span.startSec)}`} onClick={() => onSeek(span.startSec)} />)}
+          </div>)}
+
+          {active && <>
+            <div className="timeline-range" style={place(active.span)} aria-hidden />
+            <span className="timeline-flag" role="status" style={{ left: `${percent(currentTimeSec)}%`, transform: `translateX(-${percent(currentTimeSec)}%)` }}>
+              {exact(active.span.startSec)} – {exact(active.span.endSec)} · {(active.span.endSec - active.span.startSec).toFixed(1)}s
             </span>
-          ))}
+          </>}
+          <div className="timeline-playhead" style={{ left: `${percent(currentTimeSec)}%` }} aria-hidden />
         </div>
-
-        <div className="timeline-lane timeline-brands" aria-label="Detected brands">
-          <span className="lane-label">Brands</span>
-          {brandSpans.map((span, idx) => {
-            const left = clamp((span.startSec / safeDuration) * 100, 0, 100);
-            const width = clamp(((span.endSec - span.startSec) / safeDuration) * 100, 0.8, 100 - left);
-            return (
-              <button
-                key={`${span.label}-${idx}`}
-                type="button"
-                className={span.isCompetitor ? "brand-span rival" : "brand-span"}
-                style={{ left: `${left}%`, width: `${width}%` }}
-                title={`${span.label} (${span.startSec.toFixed(1)}s–${span.endSec.toFixed(1)}s)`}
-                onClick={() => onSeek(span.startSec)}
-              >
-                <span>{span.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div
-          className="timeline-lane timeline-clips"
-          aria-label="Clip segments"
-          onDoubleClick={event => {
-            if (disabled || event.target !== event.currentTarget) return;
-            onCreateAt(toSeconds(event.clientX));
-          }}
-        >
-          <span className="lane-label">Clips</span>
-          {clips.map(clip => {
-            const activeDrag = drag?.clipId === clip.id ? drag : null;
-            const start = activeDrag ? activeDrag.startSec : clip.startSec;
-            const end = activeDrag ? activeDrag.endSec : clip.endSec;
-            const left = clamp((start / safeDuration) * 100, 0, 99);
-            const width = clamp(((end - start) / safeDuration) * 100, 2, 100 - left);
-            const isSelected = clip.id === selectedClipId;
-            return (
-              <div
-                key={clip.id}
-                className={`timeline-clip ${isSelected ? "selected" : ""} ${clip.origin === "MANUAL" ? "manual" : ""}`.trim()}
-                style={{ left: `${left}%`, width: `${width}%` }}
-                title={`${clip.title} (${start.toFixed(1)}s–${end.toFixed(1)}s)`}
-                onPointerDown={e => startDrag(e, clip, "move")}
-                onPointerMove={moveDrag}
-                onPointerUp={finishDrag}
-                onPointerCancel={finishDrag}
-              >
-                <span
-                  className="trim-handle start"
-                  aria-label={`Trim start of ${clip.title}`}
-                  onPointerDown={e => startDrag(e, clip, "start")}
-                  onPointerMove={moveDrag}
-                  onPointerUp={finishDrag}
-                  onPointerCancel={finishDrag}
-                />
-                <span className="timeline-clip-label">
-                  {clip.title} · {(end - start).toFixed(1)}s
-                </span>
-                <span
-                  className="trim-handle end"
-                  aria-label={`Trim end of ${clip.title}`}
-                  onPointerDown={e => startDrag(e, clip, "end")}
-                  onPointerMove={moveDrag}
-                  onPointerUp={finishDrag}
-                  onPointerCancel={finishDrag}
-                />
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="timeline-playhead" style={{ left: `${playheadPct}%` }} aria-hidden="true" />
       </div>
-    </section>
-  );
+    </div>
+    <span className="muted timeline-hint">Drag a clip’s edges to resize it. Drag across an empty part to make your own.</span>
+  </div>;
 }

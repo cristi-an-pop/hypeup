@@ -193,7 +193,7 @@ def test_clips_from_worker_and_hook_edit(tmp_path, monkeypatch):
     assert extended.status_code == 200 and extended.json()["endSec"] == 40
     too_long = client.patch(f"/clips/{clip_id}", headers=auth(client, "usr_brand_volt"), json={"endSec": 75})
     assert too_long.status_code == 422
-    too_short = client.patch(f"/clips/{clip_id}", headers=auth(client, "usr_brand_volt"), json={"endSec": 11})
+    too_short = client.patch(f"/clips/{clip_id}", headers=auth(client, "usr_brand_volt"), json={"endSec": 10.2})
     assert too_short.status_code == 422
     assert client.patch(f"/clips/{clip_id}", headers=auth(client, "usr_brand_nordic"), json={"hookText": "x"}).status_code == 403
 
@@ -302,7 +302,7 @@ def test_clip_studio_manual_analyze_visibility_routing_and_cleanup(tmp_path, mon
 
     # Invalid manual clip bounds -> 422
     assert client.post(f"/footage/{footage_id}/clips/manual", headers=owner,
-                       json={"startSec": 10, "endSec": 11.5}).status_code == 422
+                       json={"startSec": 10, "endSec": 10.2}).status_code == 422
     assert client.post(f"/footage/{footage_id}/clips/manual", headers=owner,
                        json={"startSec": 5, "endSec": 60}).status_code == 422
 

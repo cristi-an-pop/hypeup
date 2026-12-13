@@ -2,9 +2,12 @@ import type { EventClip } from "@contracts/types";
 
 export interface ClipGroup { key: string; label: string; clips: EventClip[] }
 
+/** Clips the brand cut itself, rather than the AI. */
+export const MANUAL_GROUP = { key: "manual", label: "Manual" };
+
 /** Which search found the clip. Each one cuts on its own, so two of them can pick the same moment. */
 function foundBy(clip: EventClip): { key: string; label: string } {
-  if (clip.origin === "MANUAL") return { key: "manual", label: "Added by hand" };
+  if (clip.origin === "MANUAL") return MANUAL_GROUP;
   const phrase = clip.phrase?.trim();
   if (phrase) return { key: "phrase:" + phrase.toLowerCase(), label: `Said “${phrase}”` };
   return clip.mode === "SPONSOR" ? { key: "sponsor", label: "Sponsor" } : { key: "highlights", label: "Highlights" };

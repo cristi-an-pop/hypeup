@@ -90,7 +90,7 @@ function Board({ title, note, head, rows, empty }: { title: string; note: string
     <h3>{title} <span className="muted">{note}</span></h3>
     {rows.length ? <div className="table-scroll"><table>
       <thead><tr><th>#</th>{head.map((label, i) => <th key={label} className={i ? "amount" : undefined}>{label}</th>)}</tr></thead>
-      <tbody>{rows.map((cells, rank) => <tr key={cells[0]}>
+      <tbody>{rows.map((cells, rank) => <tr key={rank}>
         <td className="muted">{rank + 1}</td>{cells.map((cell, i) => <td key={i} className={i ? "amount" : undefined}>{cell}</td>)}
       </tr>)}</tbody>
     </table></div> : <p className="muted">{empty}</p>}

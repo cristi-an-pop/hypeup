@@ -141,8 +141,8 @@ def stack():
             "no_proxy": "localhost,127.0.0.1",
         })
 
-        worker_env = {**base_env, "PYTHONPATH": f"{REPO_ROOT}:{WORKER_DIR}"}
-        api_env = {**base_env, "PYTHONPATH": f"{REPO_ROOT}:{API_DIR}"}
+        worker_env = {**base_env, "PYTHONPATH": os.pathsep.join([str(REPO_ROOT), str(WORKER_DIR)])}
+        api_env = {**base_env, "PYTHONPATH": os.pathsep.join([str(REPO_ROOT), str(API_DIR)])}
 
         w_file = worker_log.open("wb")
         a_file = api_log.open("wb")
@@ -256,11 +256,11 @@ def test_contract_and_config_parity(stack):
     )
     assert bad_api.status_code == 422
 
-    # Clip duration bounds: 3..60s accepted, <3s and >60s rejected on both services
+    # Clip duration bounds: 0.5..60s accepted, <0.5s and >60s rejected on both services
     sample_clip = ok_api.json()[0]
     bad_short_worker = client.post(
         f"{worker_url}/render-clip",
-        json={"clip": {**sample_clip, "startSec": 1.0, "endSec": 3.0}, "footagePath": footage_path},
+        json={"clip": {**sample_clip, "startSec": 1.0, "endSec": 1.2}, "footagePath": footage_path},
     )
     assert bad_short_worker.status_code == 422
     bad_long_worker = client.post(
@@ -272,7 +272,7 @@ def test_contract_and_config_parity(stack):
     bad_short_api = client.patch(
         f"{api_url}/clips/{sample_clip['id']}",
         headers=brand_headers,
-        json={"startSec": 1.0, "endSec": 3.0},
+        json={"startSec": 1.0, "endSec": 1.2},
     )
     assert bad_short_api.status_code == 422
 

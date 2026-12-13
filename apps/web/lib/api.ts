@@ -1,15 +1,17 @@
 import type {
-  AspectRatio, BlindOffer, BrandAnalytics, Campaign, CampaignRules, ClipMode, ClipVisibility, EventClip, Footage,
+  AspectRatio, BlindOffer, BrandAnalytics, Campaign, CampaignRules, ClipMode, ClipVisibility, EventClip, EventRule, Footage,
   AuditScorecard, Influencer, InfluencerAnalytics, LedgerEntry, PlatformAnalytics, ReframeMethod, SocialPlatform, Submission,
   SuggestedInfluencer, Tag, User,
 } from "@contracts/types";
 import { ApiError } from "./errors";
 import { MockApi } from "./mock";
 
+/** A rule with its own budget: maxVideos × payoutPerVideoEur. */
+export type NewRule = Pick<EventRule, "name" | "maxVideos" | "payoutPerVideoEur" | "rules">;
 export type NewCampaign = Pick<Campaign, "title" | "description" | "websiteUrl" | "targetAudience" | "tags" | "maxVideos"
-  | "maxVideosPerInfluencer" | "payoutPerVideoEur" | "endsAt"> & { rules: CampaignRules };
-export type NewSubmission = { campaignId: string; platform: SocialPlatform; caption: string; postUrl?: string; offerId?: string };
-export type NewOffer = { campaignId: string; influencerId: string; offeredPayoutEur: number; message: string };
+  | "maxVideosPerInfluencer" | "payoutPerVideoEur" | "endsAt" | "ruleName"> & { rules: CampaignRules; extraRules?: NewRule[] };
+export type NewSubmission = { campaignId: string; platform: SocialPlatform; caption: string; postUrl?: string; offerId?: string; ruleId?: string };
+export type NewOffer = { campaignId: string; influencerId: string; offeredPayoutEur: number; message: string; ruleId?: string };
 
 export type MakeClipsOptions = { aspectRatio?: AspectRatio; maxClips?: number; phrase?: string };
 export type ManualClipInput = {
@@ -39,7 +41,12 @@ export interface Api {
   createCampaign(logo: File, data: NewCampaign): Promise<Campaign>;
   campaigns(mine?: boolean): Promise<Campaign[]>;
   campaign(id: string): Promise<Campaign>;
-  topUp(id: string, amountEur: number, addVideos?: number): Promise<Campaign>;
+  /** The event's own banner image, for everyone who sees the event. */
+  setCover(id: string, cover: File): Promise<Campaign>;
+  /** Adds another rule and holds its budget. */
+  addRule(id: string, rule: NewRule): Promise<Campaign>;
+  /** ruleId: the rule that gets the money; absent = the first. */
+  topUp(id: string, amountEur: number, addVideos?: number, ruleId?: string): Promise<Campaign>;
   suggestedInfluencers(campaignId: string): Promise<SuggestedInfluencer[]>;
   influencers(): Promise<Influencer[]>;
   sendOffer(offer: NewOffer): Promise<BlindOffer>;
@@ -127,7 +134,9 @@ const httpApi: Api = {
   createCampaign: (logo, data) => call("POST", "/campaigns", upload("logo", logo, data)),
   campaigns: mine => call("GET", mine ? "/campaigns?mine=true" : "/campaigns"),
   campaign: key => call("GET", `/campaigns/${id(key)}`),
-  topUp: (key, amountEur, addVideos) => call("POST", `/campaigns/${id(key)}/top-up`, { amountEur, ...(addVideos !== undefined && { addVideos }) }),
+  setCover: (key, cover) => call("POST", `/campaigns/${id(key)}/cover`, upload("cover", cover)),
+  addRule: (key, rule) => call("POST", `/campaigns/${id(key)}/rules`, rule),
+  topUp: (key, amountEur, addVideos, ruleId) => call("POST", `/campaigns/${id(key)}/top-up`, { amountEur, ...(addVideos !== undefined && { addVideos }), ...(ruleId && { ruleId }) }),
   suggestedInfluencers: key => call("GET", `/campaigns/${id(key)}/suggested-influencers`),
   influencers: () => call("GET", "/influencers"),
   sendOffer: offer => call("POST", "/offers", offer),

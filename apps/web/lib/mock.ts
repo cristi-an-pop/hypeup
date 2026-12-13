@@ -1,16 +1,18 @@
 import {
   RULE_KEYS, type AspectRatio, type AuditScorecard, type Campaign, type ClipMode, type ClipVisibility,
-  type EventClip, type ReframeGeometry, type ReframeMethod, type RuleCheckResult, type RuleKey, type RuleResult,
+  type EventClip, type EventRule, type ReframeGeometry, type ReframeMethod, type RuleCheckResult, type RuleKey, type RuleResult,
   type BrandAnalytics, type EventResults, type PlatformAnalytics, type InfluencerAnalytics, type LedgerEntry, type RejectionReason, type Submission, type TimelinePoint,
   type SuggestedInfluencer, type Tag, type TrackedBoxSample, type TranscriptWord, type User,
 } from "@contracts/types";
-import type { AnalyzeClipInput, AnalyticsFilter, Api, EditClipInput, MakeClipsOptions, ManualClipInput, NewCampaign, NewOffer, NewSubmission } from "./api";
+import type { AnalyzeClipInput, AnalyticsFilter, Api, EditClipInput, MakeClipsOptions, ManualClipInput, NewCampaign, NewOffer, NewRule, NewSubmission } from "./api";
 import { ApiError } from "./errors";
+import { freeMoney, ruleOf } from "./event-rules";
 import { cents, percent, RULE_NAMES } from "./format";
 import { clearMedia, saveMedia, videoLength } from "./media";
 import { emv, FRAMES, LOGO_AREA, seed, type Db } from "./mock-seed";
 import { approval, earnings } from "./payouts";
 import { disclosed, mentions, missingHashtags } from "./rules";
+import { MAX_SEC, MIN_SEC } from "./timeline";
 
 // The whole product without a server: same rules for money and statuses as contracts/api.md.
 // Caption and length checks are real. Speech, logo and view numbers are samples, and the screens say so.
@@ -87,9 +89,10 @@ export class MockApi implements Api {
     if (Date.parse(data.endsAt) <= this.now()) throw new ApiError(400, "BAD_REQUEST", "The end date must be in the future.");
     const logoUrl = await saveMedia(logo);
     return this.change((db, user) => {
-      const budgetEur = cents(data.maxVideos * data.payoutPerVideoEur);
+      const extraRules = data.extraRules?.map(fundRule);
+      const budgetEur = cents(data.maxVideos * data.payoutPerVideoEur + (extraRules ?? []).reduce((sum, rule) => sum + rule.budgetEur, 0));
       const campaign: Campaign = {
-        ...data, id: newId("camp"), brandId: user.id, orgName: user.displayName, logoUrl, status: "OPEN",
+        ...data, extraRules, id: newId("camp"), brandId: user.id, orgName: user.displayName, logoUrl, status: "OPEN",
         budgetEur, escrowRemainingEur: budgetEur, committedEur: 0, createdAt: this.stamp(),
       };
       db.campaigns.unshift(campaign);
@@ -102,14 +105,44 @@ export class MockApi implements Api {
   }
   campaign(id: string) { return this.query(db => find(db.campaigns, id, "event")); }
 
-  topUp(id: string, amountEur: number, addVideos?: number) {
+  async setCover(id: string, cover: File) {
+    const coverUrl = await saveMedia(cover);
+    return this.change((db, user) => {
+      const campaign = find(db.campaigns, id, "event");
+      if (campaign.brandId !== user.id) throw new ApiError(403, "FORBIDDEN", "Only the event’s brand can do this.");
+      campaign.coverUrl = coverUrl;
+      return campaign;
+    });
+  }
+
+  addRule(id: string, data: NewRule) {
+    return this.change((db, user) => {
+      const campaign = find(db.campaigns, id, "event");
+      if (campaign.brandId !== user.id) throw new ApiError(403, "FORBIDDEN", "Only the event’s brand can do this.");
+      this.requireOpen(campaign);
+      const rule = fundRule(data);
+      campaign.extraRules = [...campaign.extraRules ?? [], rule];
+      campaign.budgetEur = cents(campaign.budgetEur + rule.budgetEur);
+      campaign.escrowRemainingEur = cents(campaign.escrowRemainingEur + rule.budgetEur);
+      this.record(db, id, "LOCK", rule.budgetEur);
+      return campaign;
+    });
+  }
+
+  topUp(id: string, amountEur: number, addVideos?: number, ruleId?: string) {
     return this.change(db => {
       const campaign = find(db.campaigns, id, "event");
       this.requireOpen(campaign);
       if (!(amountEur > 0)) throw new ApiError(400, "BAD_REQUEST", "Enter an amount above €0.");
       campaign.budgetEur = cents(campaign.budgetEur + amountEur);
       campaign.escrowRemainingEur = cents(campaign.escrowRemainingEur + amountEur);
-      campaign.maxVideos += addVideos ?? Math.floor(Math.round(amountEur * 100) / Math.round(campaign.payoutPerVideoEur * 100));
+      const extra = ruleId ? find(campaign.extraRules ?? [], ruleId, "rule") : undefined;
+      if (extra) {
+        extra.budgetEur = cents(extra.budgetEur + amountEur);
+        extra.escrowRemainingEur = cents(extra.escrowRemainingEur + amountEur);
+      }
+      const topped = extra ?? campaign;
+      topped.maxVideos += addVideos ?? Math.floor(Math.round(amountEur * 100) / Math.round(topped.payoutPerVideoEur * 100));
       this.record(db, id, "LOCK", amountEur);
       db.submissions.filter(row => row.campaignId === id && row.payoutStatus === "AWAITING_BUDGET")
         .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt)).forEach(row => this.pay(db, row));
@@ -142,11 +175,12 @@ export class MockApi implements Api {
       if (db.offers.some(row => row.campaignId === offer.campaignId && row.influencerId === offer.influencerId && row.status === "PENDING")) {
         throw new ApiError(409, "OFFER_PENDING", "This influencer already has an offer waiting for this event.");
       }
-      const freeEur = free(campaign);
+      if (offer.ruleId) find(campaign.extraRules ?? [], offer.ruleId, "rule");
+      const freeEur = freeMoney(ruleOf(campaign, offer.ruleId));
       if (offer.offeredPayoutEur > freeEur) {
         throw new ApiError(409, "BUDGET_EXHAUSTED", "The event’s budget is used up.", { freeEur, neededEur: offer.offeredPayoutEur });
       }
-      campaign.committedEur = cents(campaign.committedEur + offer.offeredPayoutEur);
+      promise(campaign, offer.ruleId, offer.offeredPayoutEur);
       const row = {
         ...offer, id: newId("offer"), influencerHandle: find(db.influencers, offer.influencerId, "influencer").handle,
         status: "PENDING" as const, createdAt: this.stamp(),
@@ -170,8 +204,7 @@ export class MockApi implements Api {
       if (offer.status !== "PENDING") throw new ApiError(409, "OFFER_ANSWERED", "This offer was already answered.");
       offer.status = answer === "accept" ? "ACCEPTED" : "DECLINED";
       if (answer === "decline") {
-        const campaign = find(db.campaigns, offer.campaignId, "event");
-        campaign.committedEur = cents(campaign.committedEur - offer.offeredPayoutEur);
+        promise(find(db.campaigns, offer.campaignId, "event"), offer.ruleId, -offer.offeredPayoutEur);
       }
       return offer;
     });
@@ -182,7 +215,7 @@ export class MockApi implements Api {
       if (campaign.brandId !== user.id) throw new ApiError(403, "FORBIDDEN", "Only the event’s brand can do this.");
       if (offer.status !== "PENDING") throw new ApiError(409, "OFFER_ANSWERED", "This offer was already answered.");
       offer.status = "WITHDRAWN";
-      campaign.committedEur = cents(campaign.committedEur - offer.offeredPayoutEur);
+      promise(campaign, offer.ruleId, -offer.offeredPayoutEur);
       return offer;
     });
   }
@@ -192,13 +225,17 @@ export class MockApi implements Api {
     const videoUrl = await saveMedia(video);
     return this.change((db, user) => {
       const influencer = this.profile(db, user);
-      this.requireOpen(find(db.campaigns, data.campaignId, "event"));
+      const event = find(db.campaigns, data.campaignId, "event");
+      this.requireOpen(event);
+      // A video for an offer follows the offer's rule.
+      const ruleId = data.offerId ? db.offers.find(row => row.id === data.offerId)?.ruleId : data.ruleId;
+      if (ruleId) find(event.extraRules ?? [], ruleId, "rule");
       if (data.offerId && !db.offers.some(row => row.id === data.offerId && row.influencerId === influencer.id
         && row.campaignId === data.campaignId && row.status === "ACCEPTED")) {
         throw new ApiError(409, "OFFER_NOT_ACCEPTED", "Accept the offer before sending a video for it.");
       }
       if (data.offerId && db.submissions.some(row => row.offerId === data.offerId && row.status !== "REJECTED")) throw new ApiError(409, "OFFER_USED", "You already sent a video for this offer.");
-      const row: Submission = { ...data, id: newId("sub"), influencerId: influencer.id, videoUrl, submittedAt: this.stamp(), status: "PENDING" };
+      const row: Submission = { ...data, ruleId, id: newId("sub"), influencerId: influencer.id, videoUrl, submittedAt: this.stamp(), status: "PENDING" };
       db.submissions.unshift(row);
       db.durations[row.id] = duration;
       return row;
@@ -213,7 +250,7 @@ export class MockApi implements Api {
       const row = find(db.submissions, id, "video");
       if (row.status !== "AWAITING_METRICS") throw new ApiError(409, "NOT_WAITING", "This video isn’t waiting for views.");
       const card = db.scorecards.find(entry => entry.submissionId === id)!;
-      const needed = find(db.campaigns, row.campaignId, "event").rules.minViews ?? 0;
+      const needed = ruleOf(find(db.campaigns, row.campaignId, "event"), row.ruleId).rules.minViews ?? 0;
       const views = Math.round(needed * 1.28), likes = Math.round(views * 0.071), comments = Math.round(views * 0.004);
       Object.assign(card, {
         status: "VERIFIED", emvEur: emv(card.platform, views, likes, comments),
@@ -384,7 +421,7 @@ export class MockApi implements Api {
         ];
       const clips = cuts.slice(0, maxClips).map(([file, reasonTag, title, startSec, reason]): EventClip => {
         const endSec = Math.min(footage.durationSec, startSec + 12);
-        const span = Math.max(3, endSec - startSec);
+        const span = Math.max(MIN_SEC, endSec - startSec);
         const reframe: ReframeMethod = mode === "SPONSOR" ? "LOGO_AWARE_CROP" : aspectRatio === "9:16" ? "FIT_BLUR_PAD" : "CENTER_CROP";
         const analysis = mockClipAnalysis(campaign.rules.targetBrandName, span, aspectRatio, reframe, mode);
         return {
@@ -405,8 +442,8 @@ export class MockApi implements Api {
       const campaign = find(db.campaigns, footage.campaignId, "event");
       if (campaign.brandId !== user.id) throw new ApiError(403, "FORBIDDEN", "Only the event’s brand can do this.");
       const duration = body.endSec - body.startSec;
-      if (body.startSec < 0 || body.endSec <= body.startSec || body.endSec > footage.durationSec + 0.05 || duration < 2.95 || duration > 60.05) {
-        throw new ApiError(422, "VALIDATION_ERROR", "Manual clips must fit within the footage and stay 3–60 s long.");
+      if (body.startSec < 0 || body.endSec <= body.startSec || body.endSec > footage.durationSec + 0.05 || duration < MIN_SEC - 0.05 || duration > MAX_SEC + 0.05) {
+        throw new ApiError(422, "VALIDATION_ERROR", `Manual clips must fit within the footage and stay ${MIN_SEC}–${MAX_SEC} s long.`);
       }
       const mode: ClipMode = body.mode ?? "HIGHLIGHTS";
       const aspectRatio: AspectRatio = body.aspectRatio ?? "9:16";
@@ -460,8 +497,8 @@ export class MockApi implements Api {
       const nextStart = change.startSec ?? clip.startSec;
       const nextEnd = change.endSec ?? clip.endSec;
       const duration = nextEnd - nextStart;
-      if (nextStart < 0 || nextEnd <= nextStart || duration < 2.95 || duration > 60.05) {
-        throw new ApiError(422, "VALIDATION_ERROR", "Clips must stay 3–60 s long.");
+      if (nextStart < 0 || nextEnd <= nextStart || duration < MIN_SEC - 0.05 || duration > MAX_SEC + 0.05) {
+        throw new ApiError(422, "VALIDATION_ERROR", `Clips must stay ${MIN_SEC}–${MAX_SEC} s long.`);
       }
       if (footage && nextEnd > footage.durationSec + 0.05) {
         throw new ApiError(400, "BAD_REQUEST", "The clip cannot end after the footage.");
@@ -479,7 +516,7 @@ export class MockApi implements Api {
         db.clipJobs = db.clipJobs ?? {};
         db.clipJobs[clip.id] = { readyAt: this.now() + 900, reframeOverride: change.reframe };
       } else if (change.aspectRatio !== undefined || change.reframe !== undefined || trimChanged) {
-        const span = Math.max(3, clip.endSec - clip.startSec);
+        const span = Math.max(MIN_SEC, clip.endSec - clip.startSec);
         const reframe = change.reframe ?? clip.reframe;
         clip.reframe = reframe;
         clip.reframeGeometry = mockReframeGeometry(span, clip.aspectRatio, reframe);
@@ -525,8 +562,10 @@ export class MockApi implements Api {
     if (!check.price) { row.payoutStatus = check.topUp ? "AWAITING_BUDGET" : "LIMIT_REACHED"; return; }
     const price = check.price;
     const { fee, net } = earnings(price);
+    const extra = campaign.extraRules?.find(rule => rule.id === (offer ? offer.ruleId : row.ruleId));
     campaign.escrowRemainingEur = cents(campaign.escrowRemainingEur - price);
-    if (offer) campaign.committedEur = cents(campaign.committedEur - price);
+    if (extra) extra.escrowRemainingEur = cents(extra.escrowRemainingEur - price);
+    if (offer) promise(campaign, offer.ruleId, -price);
     const influencer = find(db.influencers, row.influencerId, "influencer");
     influencer.walletBalanceEur = cents(influencer.walletBalanceEur + net);
     this.record(db, campaign.id, "RELEASE", net, row);
@@ -552,7 +591,7 @@ export class MockApi implements Api {
         if (clip) {
           const campaign = db.campaigns.find(entry => entry.id === clip.campaignId);
           const brandName = campaign?.rules.targetBrandName ?? "VOLT";
-          const span = Math.max(3, clip.endSec - clip.startSec);
+          const span = Math.max(MIN_SEC, clip.endSec - clip.startSec);
           const reframe = job.reframeOverride ?? (clip.reframe === "CENTER_CROP" && clip.aspectRatio === "9:16"
             ? "LOGO_AWARE_CROP" : clip.reframe);
           Object.assign(clip, {
@@ -573,7 +612,7 @@ export class MockApi implements Api {
   private audit(db: Db, row: Submission) {
     const campaign = find(db.campaigns, row.campaignId, "event");
     const influencer = find(db.influencers, row.influencerId, "influencer");
-    const { rules } = campaign;
+    const { rules } = ruleOf(campaign, row.ruleId);
     const brand = rules.targetBrandName;
     const duration = db.durations[row.id];
     const transcript = `Suntem la ${campaign.title} cu ${brand}! ${rules.requiredSpokenPhrase ?? "Energia e la maximum în seara asta."}`;
@@ -619,7 +658,16 @@ export class MockApi implements Api {
   }
 }
 
-const free = (campaign: Campaign) => cents(campaign.escrowRemainingEur - campaign.committedEur);
+const fundRule = (rule: NewRule): EventRule => {
+  const budgetEur = cents(rule.maxVideos * rule.payoutPerVideoEur);
+  return { ...rule, id: newId("rule"), budgetEur, escrowRemainingEur: budgetEur, committedEur: 0 };
+};
+/** Sets money aside for an offer, or frees it with a negative amount: on the event's total and on the offer's rule. */
+function promise(campaign: Campaign, ruleId: string | undefined, amountEur: number) {
+  campaign.committedEur = cents(campaign.committedEur + amountEur);
+  const rule = campaign.extraRules?.find(row => row.id === ruleId);
+  if (rule) rule.committedEur = cents(rule.committedEur + amountEur);
+}
 const newId = (kind: string) => `${kind}_${crypto.randomUUID().slice(0, 8)}`;
 
 function mockReframeGeometry(spanSec: number, aspectRatio: AspectRatio, method: ReframeMethod): ReframeGeometry {
@@ -734,7 +782,7 @@ function summarize(db: Db, campaigns: Campaign[], totals = false, since?: string
   const rejected = videos.filter(row => row.status === "REJECTED");
   const spent = cents(sum("RELEASE") + sum("FEE"));
   const price = (row: Submission) => db.offers.find(offer => offer.id === row.offerId)?.offeredPayoutEur
-    ?? db.campaigns.find(campaign => campaign.id === row.campaignId)?.payoutPerVideoEur ?? 0;
+    ?? ruleOf(find(db.campaigns, row.campaignId, "event"), row.ruleId).payoutPerVideoEur;
   const cards = db.scorecards.filter(card => ids.has(card.campaignId));
   const { views, emvEur } = reach(db, paid);
   const single = campaigns.length === 1 && !totals ? campaigns[0] : undefined;

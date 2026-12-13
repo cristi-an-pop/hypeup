@@ -13,7 +13,7 @@ from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Request, Response, UploadFile
 from pydantic import BaseModel, Field, ValidationError
 
-from contracts.schemas import AspectRatio, ClipMode, ClipVisibility, EventClip, Footage, ReframeMethod, User
+from contracts.schemas import MAX_CLIP_SEC, MIN_CLIP_SEC, AspectRatio, ClipMode, ClipVisibility, EventClip, Footage, ReframeMethod, User
 
 from . import clock, media, uploads, worker
 from .auth import brand_user, current_user, get_store
@@ -166,7 +166,8 @@ def _build_analyze_payload(settings: Settings, store: Store, clip: EventClip, fo
     payload: dict = {
         "clip": clip.model_dump(mode="json", exclude_none=True),
         "footagePath": str(media.url_to_path(settings.uploads_dir, footage.videoUrl)),
-        "bannedCompetitors": list(campaign.rules.bannedCompetitors) if campaign else [],
+        "bannedCompetitors": sorted({name for rules in [campaign.rules, *(r.rules for r in campaign.extraRules)]
+                                     for name in rules.bannedCompetitors}) if campaign else [],
         "snapToSentences": snap_to_sentences,
     }
     if campaign:
@@ -283,8 +284,8 @@ def create_manual_clip(footage_id: str, body: ManualClipRequest, request: Reques
         raise not_found("Footage")
     owned_campaign(store, footage.campaignId, user)
     duration = body.endSec - body.startSec
-    if body.startSec < 0 or body.endSec <= body.startSec or body.endSec > footage.durationSec + 0.05 or duration < 3.0 - 0.05 or duration > 60.0 + 0.05:
-        raise ApiError(422, "VALIDATION_ERROR", "Manual clips must fit within the footage and stay 3-60 s long")
+    if body.startSec < 0 or body.endSec <= body.startSec or body.endSec > footage.durationSec + 0.05 or duration < MIN_CLIP_SEC - 0.05 or duration > MAX_CLIP_SEC + 0.05:
+        raise ApiError(422, "VALIDATION_ERROR", f"Manual clips must fit within the footage and stay {MIN_CLIP_SEC:g}-{MAX_CLIP_SEC:g} s long")
     clip_id = new_id("clp")
     hook = body.hookText.strip() or None
     title = (body.title or "").strip() or f"Manual clip ({body.startSec:.1f}s-{body.endSec:.1f}s)"
@@ -401,7 +402,7 @@ def change_clip(clip_id: str, change: ClipChange, request: Request, background: 
     try:
         edited = EventClip.model_validate({**clip.model_dump(), **updates})
     except ValidationError as error:
-        raise ApiError(422, "VALIDATION_ERROR", "Clips must stay 3-60 s long",
+        raise ApiError(422, "VALIDATION_ERROR", f"Clips must stay {MIN_CLIP_SEC:g}-{MAX_CLIP_SEC:g} s long",
                        error.errors(include_url=False, include_context=False))
     if footage and edited.endSec > footage.durationSec + 0.05:
         raise ApiError(400, "BAD_REQUEST", "The clip cannot end after the footage")

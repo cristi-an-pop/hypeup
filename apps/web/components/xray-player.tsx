@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import type { ReframeGeometry, TrackedBoxSample } from "@contracts/types";
 import {
-  computeVideoContentBox, interpolateBoxes, projectBoxToCanvas, projectCropGuide, type ContentBox,
+  computeVideoContentBox, interpolateBoxes, projectBoxToCanvas, type ContentBox,
 } from "@/lib/xray";
 import { useMedia } from "./ui";
 
@@ -17,15 +17,12 @@ export interface XRayVideoPlayerProps {
   /** Used when viewMode === "source" to convert source time to clip-relative time. */
   clipStartSec?: number;
   clipEndSec?: number;
-  /** Preview hook overlay in Clip View before saving/burning into MP4. */
+  /** Hook drawn over the clip, for demo mode where it is not in the MP4. */
   hookPreviewText?: string;
-  alwaysShowHookPreview?: boolean;
-  playbackRate?: number;
   showNativeControls?: boolean;
   className?: string;
   videoRef?: RefObject<HTMLVideoElement | null>;
   onTimeUpdate?: (timeSec: number) => void;
-  onDuration?: (durationSec: number) => void;
   onPlayStateChange?: (playing: boolean) => void;
 }
 
@@ -62,13 +59,10 @@ export function XRayVideoPlayer({
   clipStartSec = 0,
   clipEndSec,
   hookPreviewText,
-  alwaysShowHookPreview = false,
-  playbackRate = 1,
   showNativeControls = false,
   className = "",
   videoRef: externalRef,
   onTimeUpdate,
-  onDuration,
   onPlayStateChange,
 }: XRayVideoPlayerProps) {
   const source = useMedia(url);
@@ -82,8 +76,8 @@ export function XRayVideoPlayer({
   const propsRef = useRef({ viewMode, xrayEnabled, trackedBoxes, reframeGeometry, clipStartSec, clipEndSec });
   propsRef.current = { viewMode, xrayEnabled, trackedBoxes, reframeGeometry, clipStartSec, clipEndSec };
 
-  const hookRef = useRef({ hookPreviewText, alwaysShowHookPreview, viewMode, clipStartSec });
-  hookRef.current = { hookPreviewText, alwaysShowHookPreview, viewMode, clipStartSec };
+  const hookRef = useRef({ hookPreviewText, viewMode, clipStartSec });
+  hookRef.current = { hookPreviewText, viewMode, clipStartSec };
 
   const syncCanvasBox = useCallback(() => {
     const stage = stageRef.current;
@@ -122,7 +116,7 @@ export function XRayVideoPlayer({
     if (hookPillRef.current) {
       const clipT = hk.viewMode === "source" ? mediaTime - hk.clipStartSec : mediaTime;
       const visible = hk.viewMode === "clip" && Boolean(hk.hookPreviewText?.trim())
-        && (hk.alwaysShowHookPreview || (clipT >= 0 && clipT < 3.5));
+        && clipT >= 0 && clipT < 3.5;
       hookPillRef.current.style.opacity = visible ? "1" : "0";
     }
 
@@ -136,32 +130,6 @@ export function XRayVideoPlayer({
       mediaTime >= startSec - 0.5 && (endSec === undefined || mediaTime <= endSec + 0.5)
     );
     if (!inSourceClipWindow) return;
-
-    // In Source View, draw dimming outside the moving crop guide + dashed framing border.
-    if (mode === "source") {
-      const guide = projectCropGuide(geom, tClip, cssW, cssH);
-      if (guide) {
-        ctx.save();
-        ctx.fillStyle = "rgba(10, 6, 22, 0.45)";
-        ctx.beginPath();
-        ctx.rect(0, 0, cssW, cssH);
-        ctx.rect(guide.x, guide.y, guide.w, guide.h);
-        ctx.fill("evenodd");
-        ctx.setLineDash([6, 4]);
-        ctx.strokeStyle = "#d8b4fe";
-        ctx.lineWidth = 1.75;
-        ctx.strokeRect(guide.x, guide.y, guide.w, guide.h);
-        ctx.setLineDash([]);
-        ctx.font = "600 11px system-ui, -apple-system, sans-serif";
-        const tag = geom?.method === "LOGO_AWARE_CROP" ? "9:16 Sponsor crop" : "9:16 Crop guide";
-        const tw = ctx.measureText(tag).width + 12;
-        ctx.fillStyle = "rgba(23, 18, 38, 0.85)";
-        ctx.fillRect(guide.x + 6, guide.y + 6, tw, 20);
-        ctx.fillStyle = "#f5f3fa";
-        ctx.fillText(tag, guide.x + 12, guide.y + 20);
-        ctx.restore();
-      }
-    }
 
     const active = interpolateBoxes(boxes, tClip);
     if (!active.length) return;
@@ -249,7 +217,6 @@ export function XRayVideoPlayer({
     };
     const handleMeta = () => {
       syncCanvasBox();
-      onDuration?.(Number.isFinite(video.duration) ? video.duration : 0);
       drawFrame(video.currentTime || 0);
     };
     const handleSeek = () => {
@@ -281,19 +248,13 @@ export function XRayVideoPlayer({
       video.removeEventListener("pause", handlePauseOrEnd);
       video.removeEventListener("ended", handlePauseOrEnd);
     };
-  }, [drawFrame, onDuration, onPlayStateChange, onTimeUpdate, source, syncCanvasBox, videoRef]);
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.playbackRate = playbackRate;
-  }, [playbackRate, videoRef]);
+  }, [drawFrame, onPlayStateChange, onTimeUpdate, source, syncCanvasBox, videoRef]);
 
   useEffect(() => {
     const video = videoRef.current;
     syncCanvasBox();
     drawFrame(video?.currentTime || 0);
-  }, [viewMode, xrayEnabled, trackedBoxes, reframeGeometry, clipStartSec, clipEndSec, hookPreviewText, alwaysShowHookPreview, drawFrame, syncCanvasBox, videoRef]);
+  }, [viewMode, xrayEnabled, trackedBoxes, reframeGeometry, clipStartSec, clipEndSec, hookPreviewText, drawFrame, syncCanvasBox, videoRef]);
 
   return (
     <div ref={stageRef} className={`xray-stage ${className}`.trim()}>

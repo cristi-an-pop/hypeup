@@ -1,11 +1,14 @@
 """Tests for Pillar I clipping, 9:16 reframing, and hook burn-in (Agent B)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -796,6 +799,31 @@ def test_clip_reason_non_empty_and_already_vertical_skips_framing_scan(monkeypat
         assert (out[0].get("reason") or "").strip() == "Massive crowd sings the chorus together under stage lights."
 
 
+def test_renders_of_one_clip_at_the_same_time_leave_playable_videos(monkeypatch, tmp_path):
+    """Dragging a clip's edge several times in a row starts several renders of the same clip."""
+    settings = replace(config.get_settings(), uploads_dir=tmp_path)
+    monkeypatch.setattr(config, "get_settings", lambda: settings)
+    monkeypatch.setattr(config, "to_media_url", str)
+    spans = [(2.0, 12.0), (3.0, 4.0), (5.0, 11.0), (6.0, 6.5), (1.0, 9.0)]
+    clips = [
+        EventClip(
+            id="clip_test_parallel", campaignId="camp_volt", footageId="foot_meta", title="Parallel", mode="HIGHLIGHTS",
+            reasonTag="CROWD_PEAK", startSec=start, endSec=end, aspectRatio="9:16", reframe="CENTER_CROP", clipUrl="",
+        )
+        for start, end in spans
+    ]
+
+    async def render_all():
+        return await asyncio.gather(
+            *[render_pipeline.render_clip(SimpleNamespace(clip=clip, footagePath=str(FIXTURE_MP4))) for clip in clips]
+        )
+
+    for (start, end), out in zip(spans, asyncio.run(render_all())):
+        decoded = subprocess.run(["ffmpeg", "-v", "error", "-i", out.clipUrl, "-f", "null", "-"], capture_output=True, text=True)
+        assert decoded.returncode == 0 and not decoded.stderr, decoded.stderr[-300:]
+        assert abs(float(_ffprobe_info(Path(out.clipUrl))["format"]["duration"]) - (end - start)) < 0.15
+
+
 def test_render_clip_trim_aspect_and_clear_hook():
     settings = config.get_settings()
     clips_dir = settings.uploads_dir / "clips"
@@ -899,7 +927,7 @@ def test_event_clip_duration_bounds_and_optional_defaults():
     assert long_clip.endSec - long_clip.startSec == 45.0
 
     with pytest.raises(ValidationError):
-        EventClip(**{**base, "endSec": 4.0})  # 2.0s < 3s
+        EventClip(**{**base, "endSec": 2.3})  # 0.3s < 0.5s
     with pytest.raises(ValidationError):
         EventClip(**{**base, "endSec": 67.0})  # 65.0s > 60s
 

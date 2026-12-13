@@ -91,24 +91,39 @@ export interface CampaignRules {
 }
 
 // The "event" a brand creates (Pillar III). Only BRAND accounts create them.
+/** Another rule of an event: its own checks, price, number of videos and money. Money never moves between rules. */
+export interface EventRule {
+  id: string;
+  name: string;
+  maxVideos: number;
+  payoutPerVideoEur: Eur; // gross price per video, before the platform fee
+  budgetEur: Eur; // maxVideos × payoutPerVideoEur at creation, plus top-ups of this rule
+  escrowRemainingEur: Eur; // 0..budgetEur, not yet paid out
+  committedEur: Eur; // held for this rule's PENDING/ACCEPTED offers not yet paid
+  rules: CampaignRules;
+}
+
 export interface Campaign {
   id: string;
   brandId: string; // User.id of the owning brand
   orgName: string;
   logoUrl: string;
+  coverUrl?: string; // banner chosen by the brand; absent = the web shows a default picture
   title: string;
   description: string;
   websiteUrl: string;
   targetAudience?: string;
   tags: Tag[];
   status: CampaignStatus;
-  budgetEur: Eur; // everything the brand paid in: maxVideos × payoutPerVideoEur at creation, plus top-ups; fee comes out of each payout
+  budgetEur: Eur; // everything the brand paid in, over all rules: maxVideos × payoutPerVideoEur at creation, plus top-ups; fee comes out of each payout
   escrowRemainingEur: Eur; // 0..budgetEur, not yet paid out
   committedEur: Eur; // 0..escrowRemainingEur, held for PENDING/ACCEPTED offers not yet paid; free budget = escrowRemainingEur − committedEur
   maxVideos: number;
   maxVideosPerInfluencer: number; // 1..maxVideos; enforced when a submission is VERIFIED
   payoutPerVideoEur: Eur; // gross price per video, before the platform fee
   rules: CampaignRules;
+  ruleName?: string; // maxVideos, payoutPerVideoEur and rules above are the first rule's; this is its name
+  extraRules?: EventRule[]; // the event's other rules; the first rule's money = the event's totals − theirs
   createdAt: IsoDateTime;
   endsAt: IsoDateTime; // after createdAt; no new submissions or offers after it, then CLOSED and unused budget refunded
 }
@@ -144,6 +159,7 @@ export interface BlindOffer {
   status: OfferStatus;
   createdAt: IsoDateTime;
   videoCount?: number; // videos the offer pays for; absent = 1
+  ruleId?: string; // EventRule the offer is for and paid from; absent = the event's first rule
   videosPaid?: number; // 0..videoCount; absent = 0. Complete when videosPaid === videoCount
 }
 
@@ -174,6 +190,7 @@ export interface Submission {
   campaignId: string;
   influencerId: string;
   offerId?: string; // accepted BlindOffer this video fulfils
+  ruleId?: string; // EventRule the video was made for; absent = the event's first rule
   platform: SocialPlatform;
   videoUrl: string;
   postUrl?: string; // public TikTok/Instagram post, used for metrics; absent = metrics rule SKIPPED
@@ -274,7 +291,7 @@ export interface EventClip {
   title: string;
   mode: ClipMode;
   reasonTag: ClipReasonTag;
-  startSec: number; // in the footage; endSec − startSec is 3..60 (AI picks 7..15)
+  startSec: number; // in the footage; endSec − startSec is 0.5..60 (AI picks 7..15)
   endSec: number;
   // Hook (P I sheet item 5, "hooks at the beginning"): a short text burned over the first 1–3 s of the clip,
   // e.g. "Wait for the drop 🔥", so viewers stop scrolling. The AI suggests it, the user can edit it

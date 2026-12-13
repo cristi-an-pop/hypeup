@@ -7,7 +7,6 @@ import {
   interpolateBoxes,
   interpolateCrop,
   projectBoxToCanvas,
-  projectCropGuide,
 } from "./xray";
 
 test("computeVideoContentBox matches object-fit: contain without object-cover clipping", () => {
@@ -89,10 +88,6 @@ test("projectBoxToCanvas locks boxes in Source, Crop, and FIT_BLUR_PAD Clip view
   // Offscreen box outside crop window returns null
   assert.equal(projectBoxToCanvas([200, 10, 400, 100], cropGeom, "clip", 0, 720, 1280), null);
 
-  // Source crop guide
-  const guide = projectCropGuide(cropGeom, 0, 1920, 1080)!;
-  assert.ok(Math.abs(guide.x - 480) < 0.1 && Math.abs(guide.w - 607.5) < 0.1);
-
   // FIT_BLUR_PAD letterbox projection
   const padGeom: ReframeGeometry = { ...cropGeom, method: "FIT_BLUR_PAD", cropTrack: [{ tSec: 0, x: 0, y: 0, w: 1920, h: 1080 }] };
   // s = 720 / 1920 = 0.375; scaled height = 405; padY = (1280 - 405)/2 = 437.5
@@ -101,7 +96,6 @@ test("projectBoxToCanvas locks boxes in Source, Crop, and FIT_BLUR_PAD Clip view
   assert.equal(Math.round(padProj.w), 720);
   assert.ok(Math.abs(padProj.y - 437.5) < 0.5);
   assert.ok(Math.abs(padProj.h - 405) < 0.5);
-  assert.equal(projectCropGuide(padGeom, 0, 1920, 1080), null);
 });
 
 test("aggregateDetectedBrands prioritizes competitors and tracks peak timestamp", () => {

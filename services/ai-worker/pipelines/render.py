@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+from weakref import WeakValueDictionary
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -24,6 +25,17 @@ from contracts.schemas import EventClip, ReframeGeometry, TrackedBoxSample, Trac
 from pipelines import reframe
 
 logger = logging.getLogger(__name__)
+
+_clip_locks: "WeakValueDictionary[str, asyncio.Lock]" = WeakValueDictionary()
+
+
+def clip_files_lock(clip_id: str) -> asyncio.Lock:
+    """Hold this while writing or reading {clip_id}_clean.mp4: two jobs writing it at once leave a broken video."""
+    lock = _clip_locks.get(clip_id)
+    if lock is None:
+        lock = _clip_locks[clip_id] = asyncio.Lock()
+    return lock
+
 
 FONT_PATH = config.WORKER_DIR / "assets" / "font.ttf"
 
@@ -328,6 +340,11 @@ def read_clean_meta(clean_clip_path: Path) -> Optional[Dict[str, Any]]:
 
 async def render_clip(req) -> EventClip:
     """Handle POST /render-clip: re-render edited hook/trim/aspect cleanly from _clean.mp4 or source footage."""
+    async with clip_files_lock(req.clip.id):
+        return await _render_clip(req)
+
+
+async def _render_clip(req) -> EventClip:
     settings = config.get_settings()
     clips_dir = settings.uploads_dir / "clips"
     clips_dir.mkdir(parents=True, exist_ok=True)

@@ -15,7 +15,7 @@ from statistics import median
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import config
-from contracts.schemas import AspectRatio, ClipMode, ClipReasonTag, EventClip, TranscriptWord
+from contracts.schemas import MAX_CLIP_SEC, MIN_CLIP_SEC, AspectRatio, ClipMode, ClipReasonTag, EventClip, TranscriptWord
 from pipelines import reframe, render, sound
 
 logger = logging.getLogger(__name__)
@@ -1644,42 +1644,43 @@ async def generate_clips(req) -> List[EventClip]:
             logo_box=cand.logo_box,
             subject_box=cand.subject_box,
         )
-        await reframe.render_reframed_clip(
-            footage_path=footage_path,
-            start_sec=cand.start_sec,
-            end_sec=cand.end_sec,
-            out_clean_path=clean_path,
-            plan=plan,
-            has_audio=meta.has_audio,
-        )
-
-        if req.mode == "SPONSOR":
-            plan = await reframe.recheck_exported_sponsor_logo(
+        async with render.clip_files_lock(clip_id):
+            await reframe.render_reframed_clip(
                 footage_path=footage_path,
                 start_sec=cand.start_sec,
                 end_sec=cand.end_sec,
                 out_clean_path=clean_path,
                 plan=plan,
-                brand_name=brand_name,
-                sponsor_logo_path=sponsor_logo_path,
                 has_audio=meta.has_audio,
             )
 
-        render.write_clean_meta(
-            clean_path,
-            cand.start_sec,
-            cand.end_sec,
-            aspect,
-            plan.method,
-            reframe_geometry=plan.geometry,
-        )
-        effective_hook = cand.hook_text if settings.clips_auto_hook else None
+            if req.mode == "SPONSOR":
+                plan = await reframe.recheck_exported_sponsor_logo(
+                    footage_path=footage_path,
+                    start_sec=cand.start_sec,
+                    end_sec=cand.end_sec,
+                    out_clean_path=clean_path,
+                    plan=plan,
+                    brand_name=brand_name,
+                    sponsor_logo_path=sponsor_logo_path,
+                    has_audio=meta.has_audio,
+                )
 
-        await render.burn_hook_overlay(
-            clean_clip_path=clean_path,
-            out_path=final_path,
-            hook_text=effective_hook,  # empty by default unless CLIPS_AUTO_HOOK=true; brand adds text via /render-clip
-        )
+            render.write_clean_meta(
+                clean_path,
+                cand.start_sec,
+                cand.end_sec,
+                aspect,
+                plan.method,
+                reframe_geometry=plan.geometry,
+            )
+            effective_hook = cand.hook_text if settings.clips_auto_hook else None
+
+            await render.burn_hook_overlay(
+                clean_clip_path=clean_path,
+                out_path=final_path,
+                hook_text=effective_hook,  # empty by default unless CLIPS_AUTO_HOOK=true; brand adds text via /render-clip
+            )
 
         if burn_boxes_live and not settings.mock_ai and settings.gemini_api_key:
             from adapters import gemini_adapter
@@ -1893,10 +1894,10 @@ async def _scan_window_framing(
 
 
 def _clamp_manual_span(start_sec: float, end_sec: float, duration_sec: float) -> Tuple[float, float]:
-    """Clamp clip window to footage bounds and Contract 3..60s span."""
+    """Clamp clip window to footage bounds and the contract clip length."""
     max_dur = max(0.5, float(duration_sec))
-    start = max(0.0, min(float(start_sec), max(0.0, max_dur - 3.0)))
-    end = max(start + min(3.0, max_dur), min(float(end_sec), max_dur, start + 60.0))
+    start = max(0.0, min(float(start_sec), max(0.0, max_dur - MIN_CLIP_SEC)))
+    end = max(start + min(MIN_CLIP_SEC, max_dur), min(float(end_sec), max_dur, start + MAX_CLIP_SEC))
     return round(start, 2), round(end, 2)
 
 
@@ -2051,10 +2052,10 @@ async def analyze_clip(req) -> EventClip:
                 )
                 snapped_s = ns + pad_start
                 snapped_e = ne + pad_start
-                if snapped_e - snapped_s < 3.0:
-                    snapped_s, snapped_e = _clamp_manual_span(snapped_s, snapped_s + 3.0, meta.duration_sec)
-                elif snapped_e - snapped_s > 60.0:
-                    snapped_e = snapped_s + 60.0
+                if snapped_e - snapped_s < MIN_CLIP_SEC:
+                    snapped_s, snapped_e = _clamp_manual_span(snapped_s, snapped_s + MIN_CLIP_SEC, meta.duration_sec)
+                elif snapped_e - snapped_s > MAX_CLIP_SEC:
+                    snapped_e = snapped_s + MAX_CLIP_SEC
                 start_sec, end_sec = _clamp_manual_span(snapped_s, snapped_e, meta.duration_sec)
                 dur = max(0.5, end_sec - start_sec)
 
@@ -2141,41 +2142,42 @@ async def analyze_clip(req) -> EventClip:
         reframe_override=req.reframeOverride,
     )
     clean_path = clips_dir / f"{clip.id}_clean.mp4"
-    await reframe.render_reframed_clip(
-        footage_path=footage_path,
-        start_sec=start_sec,
-        end_sec=end_sec,
-        out_clean_path=clean_path,
-        plan=plan,
-        has_audio=meta.has_audio,
-    )
-    if clip.mode == "SPONSOR" and req.reframeOverride is None and brand_hint:
-        plan = await reframe.recheck_exported_sponsor_logo(
+    async with render.clip_files_lock(clip.id):
+        await reframe.render_reframed_clip(
             footage_path=footage_path,
             start_sec=start_sec,
             end_sec=end_sec,
             out_clean_path=clean_path,
             plan=plan,
-            brand_name=brand_hint,
-            sponsor_logo_path=sponsor_logo_path,
             has_audio=meta.has_audio,
         )
+        if clip.mode == "SPONSOR" and req.reframeOverride is None and brand_hint:
+            plan = await reframe.recheck_exported_sponsor_logo(
+                footage_path=footage_path,
+                start_sec=start_sec,
+                end_sec=end_sec,
+                out_clean_path=clean_path,
+                plan=plan,
+                brand_name=brand_hint,
+                sponsor_logo_path=sponsor_logo_path,
+                has_audio=meta.has_audio,
+            )
 
-    render.write_clean_meta(
-        clean_path,
-        start_sec,
-        end_sec,
-        aspect,
-        plan.method,
-        reframe_geometry=plan.geometry,
-    )
-    cleaned_hook = (clip.hookText or "").strip() or None
-    out_path = clips_dir / f"{clip.id}_v{uuid.uuid4().hex[:8]}.mp4"
-    await render.burn_hook_overlay(
-        clean_clip_path=clean_path,
-        out_path=out_path,
-        hook_text=cleaned_hook,
-    )
+        render.write_clean_meta(
+            clean_path,
+            start_sec,
+            end_sec,
+            aspect,
+            plan.method,
+            reframe_geometry=plan.geometry,
+        )
+        cleaned_hook = (clip.hookText or "").strip() or None
+        out_path = clips_dir / f"{clip.id}_v{uuid.uuid4().hex[:8]}.mp4"
+        await render.burn_hook_overlay(
+            clean_clip_path=clean_path,
+            out_path=out_path,
+            hook_text=cleaned_hook,
+        )
     latency_ms = int((time.perf_counter() - t_start) * 1000)
     logger.info(
         "analyze_clip complete clip=%s span=[%.2f,%.2f] method=%s boxes=%d latency_ms=%d",

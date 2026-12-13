@@ -39,11 +39,10 @@ export interface BrandSummary {
   sampleCount: number;
 }
 
-export interface TimelineBrandSpan {
-  startSec: number;
-  endSec: number;
+export interface TimelineBrand {
   label: string;
   isCompetitor: boolean;
+  spans: { startSec: number; endSec: number }[];
 }
 
 export function clamp(value: number, min: number, max: number): number {
@@ -268,27 +267,6 @@ export function projectBoxToCanvas(
   return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, areaPct };
 }
 
-/** Source View moving crop guide rectangle on canvas. */
-export function projectCropGuide(
-  geometry: ReframeGeometry | undefined,
-  tSec: number,
-  canvasW: number,
-  canvasH: number,
-): Rect | null {
-  if (!geometry || geometry.method === "FIT_BLUR_PAD" || !geometry.cropTrack.length) return null;
-  const { srcWidth: srcW, srcHeight: srcH, cropTrack } = geometry;
-  if (srcW <= 0 || srcH <= 0 || canvasW <= 0 || canvasH <= 0) return null;
-  const crop = interpolateCrop(cropTrack, tSec, srcW, srcH);
-  // Skip drawing if crop matches the entire source frame already.
-  if (Math.abs(crop.w - srcW) < 2 && Math.abs(crop.h - srcH) < 2) return null;
-  return {
-    x: (crop.x / srcW) * canvasW,
-    y: (crop.y / srcH) * canvasH,
-    w: (crop.w / srcW) * canvasW,
-    h: (crop.h / srcH) * canvasH,
-  };
-}
-
 /** Unique brands detected across a clip's trackedBoxes, competitors & largest first. */
 export function aggregateDetectedBrands(trackedBoxes: TrackedBoxSample[] | undefined): BrandSummary[] {
   if (!trackedBoxes?.length) return [];
@@ -322,38 +300,33 @@ export function aggregateDetectedBrands(trackedBoxes: TrackedBoxSample[] | undef
   });
 }
 
-/** Merge tracked brand sightings from all clips of the active footage into timeline span bars. */
-export function collectTimelineBrandSpans(clips: EventClip[]): TimelineBrandSpan[] {
-  const raw: TimelineBrandSpan[] = [];
+/** Where each brand was seen in the recording. One entry per brand, with its sightings in order and not overlapping. */
+export function collectTimelineBrands(clips: EventClip[]): TimelineBrand[] {
+  const brands = new Map<string, TimelineBrand>();
   for (const clip of clips) {
-    const samples = clip.trackedBoxes;
-    if (!samples?.length) continue;
-    for (const sample of samples) {
-      const absStart = Math.max(clip.startSec, clip.startSec + sample.tSec - 0.6);
-      const absEnd = Math.min(clip.endSec, clip.startSec + sample.tSec + 0.6);
-      if (absEnd <= absStart) continue;
-      for (const det of sample.detections) {
-        raw.push({
-          startSec: absStart,
-          endSec: absEnd,
-          label: det.label,
-          isCompetitor: det.isCompetitor,
-        });
+    for (const sample of clip.trackedBoxes ?? []) {
+      const at = clip.startSec + sample.tSec;
+      const startSec = Math.max(clip.startSec, at - 0.6);
+      const endSec = Math.min(clip.endSec, at + 0.6);
+      if (endSec <= startSec) continue;
+      for (const { label, isCompetitor } of sample.detections) {
+        // The AI writes a name in more than one way: "Coca-Cola", "Coca Cola".
+        const key = label.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "") || label;
+        const brand = brands.get(key) ?? { label, isCompetitor: false, spans: [] };
+        brand.isCompetitor ||= isCompetitor;
+        brand.spans.push({ startSec, endSec });
+        brands.set(key, brand);
       }
     }
   }
-  raw.sort((a, b) => a.startSec - b.startSec);
-  const merged: TimelineBrandSpan[] = [];
-  for (const item of raw) {
-    const match = merged.find(
-      m => m.isCompetitor === item.isCompetitor && m.label.toLowerCase() === item.label.toLowerCase()
-        && item.startSec <= m.endSec + 0.8,
-    );
-    if (match) {
-      match.endSec = Math.max(match.endSec, item.endSec);
-    } else {
-      merged.push({ ...item });
+  for (const brand of brands.values()) {
+    const merged: TimelineBrand["spans"] = [];
+    for (const span of brand.spans.sort((a, b) => a.startSec - b.startSec)) {
+      const last = merged.at(-1);
+      if (last && span.startSec <= last.endSec + 0.8) last.endSec = Math.max(last.endSec, span.endSec);
+      else merged.push({ ...span });
     }
+    brand.spans = merged;
   }
-  return merged;
+  return [...brands.values()];
 }

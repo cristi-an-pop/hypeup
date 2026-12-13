@@ -1,6 +1,7 @@
 """HYPEUP api (SWE 2), port 8000. Routes follow contracts/api.md. Start with apps/api/run.sh (uvicorn --factory)."""
 from __future__ import annotations
 
+import mimetypes
 from typing import Optional
 
 from fastapi import Depends, FastAPI, Query
@@ -47,6 +48,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     install(app)
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"],
                        allow_headers=["*"], expose_headers=["Accept-Ranges", "Content-Range", "Content-Length"])
+    mimetypes.add_type("image/webp", ".webp")  # Windows doesn't know it
     app.mount("/media", StaticFiles(directory=settings.uploads_dir), name="media")
 
     @app.get("/health")
