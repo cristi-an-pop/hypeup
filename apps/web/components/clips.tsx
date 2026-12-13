@@ -11,6 +11,7 @@ import type {
   AspectRatio, Campaign, ClipMode, ClipVisibility, EventClip, Footage, ReframeMethod,
 } from "@contracts/types";
 import { api, isMock, serverUrl } from "@/lib/api";
+import { groupBySearch } from "@/lib/clip-groups";
 import { errorText } from "@/lib/errors";
 import { clock, day, REASON } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
@@ -153,11 +154,11 @@ export function ClipsTab({ event, standalone }: { event: Campaign; standalone?: 
     return footageList.find(f => f.id === activeFootageId) ?? footageList[0];
   }, [footageList, activeFootageId]);
 
-  const binClips = useMemo(() => {
-    if (!selectedFootage) return ready;
-    const filtered = ready.filter(c => c.footageId === selectedFootage.id);
-    return filtered.length ? filtered : ready;
+  const binGroups = useMemo(() => {
+    const filtered = selectedFootage ? ready.filter(c => c.footageId === selectedFootage.id) : [];
+    return groupBySearch(filtered.length ? filtered : ready);
   }, [ready, selectedFootage]);
+  const binClips = useMemo(() => binGroups.flatMap(group => group.clips), [binGroups]);
 
   const selectedClip: EventClip | undefined = useMemo(() => {
     return ready.find(c => c.id === selectedClipId) ?? binClips[0] ?? ready[0];
@@ -563,45 +564,52 @@ export function ClipsTab({ event, standalone }: { event: Campaign; standalone?: 
               ))}
 
               <ul className="bin-list">
-                {binClips.map(clip => {
-                  const statusBadge = clipStatusBadge(clip);
-                  const comp = clipHasCompetitor(clip);
-                  const isManual = clip.origin === "MANUAL";
-                  const isPrivate = clip.visibility === "PRIVATE_BRAND";
-                  const active = selectedClip?.id === clip.id;
-                  return (
-                    <li key={clip.id} className={active ? "bin-item active" : "bin-item"}>
-                      <button type="button" className="bin-select" onClick={() => selectClip(clip)}>
-                        <div className="between">
-                          <strong className="clamp">{clip.title}</strong>
-                          <div className="row tight">
-                            {comp && <span className="competitor-dot" title="Competitor logo detected" aria-label="Competitor detected" />}
-                            <span className="muted">{(clip.endSec - clip.startSec).toFixed(1)}s</span>
-                          </div>
-                        </div>
-                        <div className="row tight bin-meta">
-                          {!UNTAGGED.test(clip.title) && (
-                            <Badge tone={clip.reasonTag === "SPONSOR_VISIBLE" ? "good" : "muted"}>
-                              {REASON[clip.reasonTag]}
-                            </Badge>
-                          )}
-                          <Badge tone={isManual ? "wait" : "muted"}>{isManual ? "Manual" : "AI"}</Badge>
-                          <Badge tone={isPrivate ? "muted" : "good"}>{isPrivate ? "Private" : "Shared"}</Badge>
-                          {statusBadge && <Badge tone={statusBadge.tone}>{statusBadge.label}</Badge>}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        className="bin-delete"
-                        aria-label={`Delete ${clip.title}`}
-                        title="Delete clip"
-                        onClick={() => { inspectorAction.clear(); setDeletingClip(clip); }}
-                      >
-                        <Trash size={15} aria-hidden />
-                      </button>
-                    </li>
-                  );
-                })}
+                {binGroups.map(group => (
+                  <li key={group.key}>
+                    <h4 className="bin-group">{group.label} <span className="muted">{group.clips.length}</span></h4>
+                    <ul className="bin-list" aria-label={group.label}>
+                      {group.clips.map(clip => {
+                        const statusBadge = clipStatusBadge(clip);
+                        const comp = clipHasCompetitor(clip);
+                        const isManual = clip.origin === "MANUAL";
+                        const isPrivate = clip.visibility === "PRIVATE_BRAND";
+                        const active = selectedClip?.id === clip.id;
+                        return (
+                          <li key={clip.id} className={active ? "bin-item active" : "bin-item"}>
+                            <button type="button" className="bin-select" onClick={() => selectClip(clip)}>
+                              <div className="between">
+                                <strong className="clamp">{clip.title}</strong>
+                                <div className="row tight">
+                                  {comp && <span className="competitor-dot" title="Competitor logo detected" aria-label="Competitor detected" />}
+                                  <span className="muted">{(clip.endSec - clip.startSec).toFixed(1)}s</span>
+                                </div>
+                              </div>
+                              <div className="row tight bin-meta">
+                                {!UNTAGGED.test(clip.title) && (
+                                  <Badge tone={clip.reasonTag === "SPONSOR_VISIBLE" ? "good" : "muted"}>
+                                    {REASON[clip.reasonTag]}
+                                  </Badge>
+                                )}
+                                <Badge tone={isManual ? "wait" : "muted"}>{isManual ? "Manual" : "AI"}</Badge>
+                                <Badge tone={isPrivate ? "muted" : "good"}>{isPrivate ? "Private" : "Shared"}</Badge>
+                                {statusBadge && <Badge tone={statusBadge.tone}>{statusBadge.label}</Badge>}
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              className="bin-delete"
+                              aria-label={`Delete ${clip.title}`}
+                              title="Delete clip"
+                              onClick={() => { inspectorAction.clear(); setDeletingClip(clip); }}
+                            >
+                              <Trash size={15} aria-hidden />
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </li>
+                ))}
                 {!binClips.length && !jobs.length && (
                   <li className="muted bin-empty">
                     No clips yet for this recording. Click <strong>+ Add Clip</strong> or run AI clipping.
@@ -1024,8 +1032,18 @@ export function ClipsTab({ event, standalone }: { event: Campaign; standalone?: 
   );
 }
 
+/** Clip cards under what found them. Two searches can pick the same moment; the headings say why both are there. */
+export function ClipGroups({ clips }: { clips: EventClip[] }) {
+  return <div className="clip-groups">
+    {groupBySearch(clips).map(({ key, label, clips }) => <section className="clip-group" key={key} aria-label={label}>
+      <h3>{label} <span className="muted">{clips.length}</span></h3>
+      <div className="clip-row">{clips.map(clip => <ClipCard key={clip.id} clip={clip} />)}</div>
+    </section>)}
+  </div>;
+}
+
 /** Read-only clip card used in the Influencer media kit (strictly no edit/trim/delete/share controls). */
-export function ClipCard({ clip }: { clip: EventClip }) {
+function ClipCard({ clip }: { clip: EventClip }) {
   const hasBoxes = (clip.trackedBoxes?.length ?? 0) > 0;
   const [xray, setXray] = useState(hasBoxes);
 
@@ -1050,9 +1068,9 @@ export function ClipCard({ clip }: { clip: EventClip }) {
               {REASON[clip.reasonTag]}
             </Badge>
           )}
-          <span className="muted">{clock(clip.startSec)}–{clock(clip.endSec)} · {cutFor(clip)}</span>
+          <span className="muted">{clock(clip.startSec)}–{clock(clip.endSec)}</span>
         </div>
-        <h3>{clip.title}</h3>
+        <h4>{clip.title}</h4>
         {clip.reason && <p className="muted">{clip.reason}</p>}
         <div className="row clip-actions">
           <button

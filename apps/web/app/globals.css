@@ -185,6 +185,14 @@ figcaption { margin-top: 5px; color: var(--muted); font-size: 12px; }
 
 /* Clips */
 .clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 18px; }
+.clip-groups { display: flex; flex-wrap: wrap; gap: 32px 18px; }
+.clip-group { display: grid; gap: 12px; align-content: start; max-width: 100%; }
+.clip-group h3 { font-size: 18px; letter-spacing: -.02em; }
+.clip-group h3 .muted { font-weight: 500; }
+.clip-group h4 { font-size: 15px; font-weight: 650; margin: 0; }
+.clip-row { display: flex; flex-wrap: wrap; gap: 18px; }
+.clip-row .clip { width: 260px; max-width: 100%; }
+@media (max-width: 660px) { .clip-group, .clip-row .clip { width: 100%; } }
 .clip { display: grid; gap: 12px; align-content: start; padding: 14px; }
 .clip-stage { position: relative; aspect-ratio: 9 / 16; border-radius: 12px; overflow: hidden; background: #12160f; }
 .clip-stage.working { display: grid; place-items: center; padding: 20px; background: var(--raised); color: var(--muted); text-align: center; }

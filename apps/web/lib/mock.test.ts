@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CampaignRules } from "@contracts/types";
+import type { EventClip } from "@contracts/types";
+import { groupBySearch } from "./clip-groups";
 import { ApiError } from "./errors";
 import { approval, complete, earnings } from "./payouts";
 import { captionWithRequirements } from "./rules";
@@ -225,4 +227,23 @@ test("Clip Studio manual clips, visibility filtering, smart edits, and AI preser
   as("andrei");
   const infClips = await api.clips("cmp_sunwave_volt");
   assert.ok(infClips.some(c => c.id === manual.id));
+});
+
+test("clips of the same moment are grouped by what found each", () => {
+  const clip = (id: string, extra: Partial<EventClip>): EventClip => ({ id, campaignId: "c", footageId: "f", title: "The drop", mode: "HIGHLIGHTS",
+    reasonTag: "CROWD_PEAK", startSec: 0, endSec: 10, aspectRatio: "9:16", reframe: "CENTER_CROP", clipUrl: "", ...extra });
+  const groups = groupBySearch([
+    clip("manual", { origin: "MANUAL", mode: "SPONSOR" }),
+    clip("crowd", {}),
+    clip("logo", { mode: "SPONSOR" }),
+    clip("said", { phrase: "Hype Up" }),
+    clip("said again", { phrase: "hype up " }),
+    clip("crowd 2", {}),
+  ]);
+  assert.deepEqual(groups.map(group => [group.label, group.clips.map(item => item.id)]), [
+    ["Said “Hype Up”", ["said", "said again"]],
+    ["Sponsor", ["logo"]],
+    ["Highlights", ["crowd", "crowd 2"]],
+    ["Added by hand", ["manual"]],
+  ]);
 });

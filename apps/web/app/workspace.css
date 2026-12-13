@@ -183,6 +183,8 @@
 .studio-bin { max-height: 760px; overflow-y: auto; }
 .bin-actions { margin-bottom: 4px; }
 .bin-list { display: grid; gap: 8px; }
+.bin-group { margin: 0 0 8px; font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.bin-list > li + li > .bin-group { margin-top: 8px; }
 .bin-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

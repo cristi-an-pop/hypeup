@@ -15,7 +15,7 @@ import { earnings, complete, FEE_PCT } from "@/lib/payouts";
 import { captionHints, captionWithRequirements } from "@/lib/rules";
 import { Rules } from "./brand-event";
 import { EventList } from "./event-list";
-import { ClipCard } from "./clips";
+import { ClipGroups } from "./clips";
 import { useAccount } from "./shell";
 import { Back, Badge, EventLogo, Ledger, VideoPicker, Waiting } from "./ui";
 
@@ -111,7 +111,7 @@ export function InfluencerEvent({ id, retry }: { id: string; retry?: string }) {
     </div>
     {clips.length > 0 && <section className="stack" style={{ marginTop: 26 }}>
       <h2>Clips from the event you can post</h2>
-      <div className="clips">{clips.map(clip => <ClipCard key={clip.id} clip={clip} />)}</div>
+      <ClipGroups clips={clips} />
     </section>}
   </>;
 }
