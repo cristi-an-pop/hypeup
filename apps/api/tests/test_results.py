@@ -134,5 +134,19 @@ def test_platform_analytics_for_the_team_only(client):
     assert funnel["medianHoursToFirstVideo"] >= 0
     assert cover["videosChecked"] == 2 and cover["creators"] >= 4 and cover["verifiedCreators"] == 0
     assert 0 <= cover["creatorsWithTagsPct"] <= 100
+    assert body["benchmarkMinCreators"] == 5  # two creators sent videos: every segment stays hidden
+    assert body["benchmarks"] and all(row["hidden"] and "videos" not in row for row in body["benchmarks"])
     for user in ("usr_brand_volt", "usr_inf_andrei"):
         assert client.get("/platform/analytics", headers=auth(client, user)).status_code == 403
+
+
+def test_benchmarks_show_numbers_above_the_privacy_floor(tmp_path):
+    from .test_m1 import make
+    client, _ = make(tmp_path, benchmark_min_creators=2)
+    submit(client, "usr_inf_andrei")  # paid: 100 EUR gross
+    submit(client, "usr_inf_vlad", caption="Energie la Sunwave cu VOLT! #ad")  # rejected
+    rows = client.get("/platform/analytics", headers=auth(client, "usr_team_hypeup")).json()["benchmarks"]
+    tiktok = next(r for r in rows if r["dimension"] == "PLATFORM" and r["segment"] == "TIKTOK")
+    assert (tiktok["creators"], tiktok["videos"], tiktok["passRatePct"]) == (2, 2, 50.0)
+    assert tiktok["medianCostPerPaidVideoEur"] == 100.0 and tiktok["topRejectionReason"]
+    assert all(r["hidden"] for r in rows if r.get("creators", 0) < 2)

@@ -18,7 +18,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from contracts.schemas import (AuditScorecard, EventClip, BrandAnalytics, BrandRank, Campaign, CreatorRank, DataCoverage,
+from contracts.schemas import (AuditScorecard, BenchmarkRow, EventClip, BrandAnalytics, BrandRank, Campaign, CreatorRank, DataCoverage,
                                DataInventory, EventRank, EventResults, MarketplaceFunnel, UnitEconomics,
                                InfluencerAnalytics, InfluencerEventAnalytics, PlatformAnalytics, PlatformCount,
                                RejectionReason, TagCount, TimelinePoint, User)
@@ -307,7 +307,54 @@ def platform_analytics(request: Request, days: Optional[int] = None, _: User = D
         timeline=_timeline(videos, [r for r in ledger if r["type"] == "FEE"], paid_ids, days),
         **_rankings(store, campaigns, influencers, videos, ledger, paid_ids),
         **_business(store, campaigns, influencers, videos, ledger, cards, paid_ids, since),
+        benchmarks=_benchmarks(influencers, videos, ledger, cards, paid_ids, request.app.state.settings.benchmark_min_creators),
+        benchmarkMinCreators=request.app.state.settings.benchmark_min_creators,
     )
+
+
+def _benchmarks(influencers, videos, ledger, cards, paid_ids, floor: int) -> list[BenchmarkRow]:
+    """Per niche tag, city and platform: pass rate, median price per paid video, views and cost per 1,000 views,
+    the most common rejection reason. Segments with fewer than `floor` creators are hidden (no numbers)."""
+    people = {i.id: i for i in influencers}
+    gross = Counter()
+    for r in ledger:
+        if r["type"] in ("RELEASE", "FEE") and r["submission_id"]:
+            gross[r["submission_id"]] += r["amount_cents"]
+    by_card = {card.submissionId: card for card in cards}
+    segments: dict[tuple[str, str], list] = {}
+    for v in videos:
+        who = people.get(v["influencer_id"])
+        if who is None:
+            continue
+        keys = [("TAG", t) for t in who.tags] + [("PLATFORM", who.platform)] + ([("CITY", who.zone)] if who.zone else [])
+        for key in keys:
+            segments.setdefault(key, []).append(v)
+    rows = []
+    for (dimension, segment), vids in segments.items():
+        creators = len({v["influencer_id"] for v in vids})
+        if creators < floor:
+            rows.append(BenchmarkRow(dimension=dimension, segment=segment, hidden=True))
+            continue
+        passed = sum(1 for v in vids if v["status"] == "VERIFIED")
+        rejected = [v for v in vids if v["status"] == "REJECTED"]
+        prices = sorted(gross[v["id"]] for v in vids if v["id"] in paid_ids and gross[v["id"]])
+        median = None
+        if prices:
+            mid = len(prices) // 2
+            median = prices[mid] if len(prices) % 2 else (prices[mid - 1] + prices[mid]) // 2
+        viewed = [(gross[v["id"]], by_card[v["id"]].metrics.views) for v in vids
+                  if v["id"] in paid_ids and v["id"] in by_card and by_card[v["id"]].metrics.views]
+        views = sum(n for _, n in viewed)
+        reasons = _reasons(rejected, cards)
+        rows.append(BenchmarkRow(
+            dimension=dimension, segment=segment, creators=creators, videos=len(vids),
+            passRatePct=_pct(passed, passed + len(rejected)),
+            medianCostPerPaidVideoEur=db.eur(median) if median is not None else None,
+            avgViews=round(views / len(viewed)) if viewed else None,
+            costPer1000ViewsEur=db.eur(round(sum(c for c, _ in viewed) * 1000 / views)) if views else None,
+            topRejectionReason=reasons[0].label if reasons else None))
+    order = {"TAG": 0, "CITY": 1, "PLATFORM": 2}
+    return sorted(rows, key=lambda r: (order[r.dimension], r.hidden, -(r.videos or 0), r.segment))
 
 
 def _pct(part: int, whole: int) -> float | None:

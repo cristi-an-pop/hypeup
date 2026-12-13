@@ -672,6 +672,22 @@ class DataCoverage(BaseModel):
     creatorsWithTagsPct: Optional[float] = None  # profiles complete enough for matching
 
 
+class BenchmarkRow(BaseModel):
+    """Market numbers for one segment (a niche tag, a city or a platform), from paid and checked videos in the period.
+    Privacy floor: a segment with fewer than `PlatformAnalytics.benchmarkMinCreators` creators is `hidden` and carries
+    no numbers, so no single creator's price or results can be read from it."""
+    dimension: Literal["TAG", "CITY", "PLATFORM"]
+    segment: str  # e.g. "nightlife", "Bucharest", "TIKTOK"
+    hidden: bool = False
+    creators: Optional[Count] = None  # creators with videos in the segment (absent when hidden)
+    videos: Optional[Count] = None
+    passRatePct: Optional[float] = None  # passed / (passed + rejected)
+    medianCostPerPaidVideoEur: Optional[Eur] = None  # what brands paid per video, fee included
+    avgViews: Optional[Count] = None  # paid videos with measured views
+    costPer1000ViewsEur: Optional[Eur] = None
+    topRejectionReason: Optional[str] = None
+
+
 class PlatformAnalytics(BaseModel):
     """GET /platform/analytics?days= (HypeUp team only). Same period rule as the other Analytics pages."""
     brands: Count
@@ -702,6 +718,8 @@ class PlatformAnalytics(BaseModel):
     economics: Optional[UnitEconomics] = None
     funnel: Optional[MarketplaceFunnel] = None
     coverage: Optional[DataCoverage] = None
+    benchmarks: List[BenchmarkRow] = Field(default_factory=list)  # every segment with videos in the period
+    benchmarkMinCreators: Count = 5  # privacy floor for showing a segment's numbers
 
 
 class BrandAnalytics(BaseModel):

@@ -1,7 +1,7 @@
 import {
   RULE_KEYS, type AspectRatio, type AuditScorecard, type Campaign, type ClipMode, type ClipVisibility,
   type EventClip, type EventRule, type ReframeGeometry, type ReframeMethod, type RuleCheckResult, type RuleKey, type RuleResult,
-  type BrandAnalytics, type EventResults, type PlatformAnalytics, type InfluencerAnalytics, type LedgerEntry, type RejectionReason, type Submission, type TimelinePoint,
+  type BenchmarkRow, type BrandAnalytics, type EventResults, type PlatformAnalytics, type InfluencerAnalytics, type LedgerEntry, type RejectionReason, type Submission, type TimelinePoint,
   type SuggestedInfluencer, type Tag, type TrackedBoxSample, type TranscriptWord, type User,
 } from "@contracts/types";
 import type { AnalyzeClipInput, AnalyticsFilter, Api, EditClipInput, MakeClipsOptions, ManualClipInput, NewCampaign, NewOffer, NewRule, NewSubmission } from "./api";
@@ -319,6 +319,7 @@ export class MockApi implements Api {
         timeline: timeline(this.now(), videos, money.filter(row => row.type === "FEE"), paid, filter.days),
         ...rankings(db, videos, money, paid),
         ...business(db, videos, money, paid, since),
+        benchmarks: benchmarks(db, videos, money, paid, 5), benchmarkMinCreators: 5,
       };
     });
   }
@@ -881,4 +882,37 @@ function business(db: Db, videos: Submission[], money: LedgerEntry[], paid: Set<
       ...(db.influencers.length && { creatorsWithTagsPct: pct(db.influencers.filter(row => row.tags.length).length, db.influencers.length) }),
     },
   };
+}
+
+/** Per niche, city and platform, hidden under `floor` creators; same definitions as the api. */
+function benchmarks(db: Db, videos: Submission[], money: LedgerEntry[], paid: Set<string | undefined>, floor: number): BenchmarkRow[] {
+  const gross = new Map<string, number>();
+  for (const row of money) if ((row.type === "RELEASE" || row.type === "FEE") && row.submissionId)
+    gross.set(row.submissionId, (gross.get(row.submissionId) ?? 0) + row.amountEur);
+  const segments = new Map<string, { dimension: BenchmarkRow["dimension"]; segment: string; rows: Submission[] }>();
+  for (const row of videos) {
+    const who = db.influencers.find(item => item.id === row.influencerId);
+    if (!who) continue;
+    const keys: [BenchmarkRow["dimension"], string][] = [...who.tags.map(tag => ["TAG", tag] as [BenchmarkRow["dimension"], string]),
+      ["PLATFORM", who.platform], ...(who.zone ? [["CITY", who.zone] as [BenchmarkRow["dimension"], string]] : [])];
+    for (const [dimension, segment] of keys) {
+      const key = `${dimension}:${segment}`;
+      if (!segments.has(key)) segments.set(key, { dimension, segment, rows: [] });
+      segments.get(key)!.rows.push(row);
+    }
+  }
+  const order = { TAG: 0, CITY: 1, PLATFORM: 2 };
+  return [...segments.values()].map(({ dimension, segment, rows }): BenchmarkRow => {
+    const creators = new Set(rows.map(row => row.influencerId)).size;
+    if (creators < floor) return { dimension, segment, hidden: true };
+    const passed = rows.filter(row => row.status === "VERIFIED").length;
+    const rejected = rows.filter(row => row.status === "REJECTED");
+    const prices = rows.filter(row => paid.has(row.id) && gross.get(row.id)).map(row => gross.get(row.id)!).sort((a, b) => a - b);
+    const mid = Math.floor(prices.length / 2);
+    const reasons1 = reasons(db, rejected);
+    return { dimension, segment, creators, videos: rows.length,
+      ...(passed + rejected.length && { passRatePct: Math.round(1000 * passed / (passed + rejected.length)) / 10 }),
+      ...(prices.length && { medianCostPerPaidVideoEur: cents(prices.length % 2 ? prices[mid] : (prices[mid - 1] + prices[mid]) / 2) }),
+      ...(reasons1.length && { topRejectionReason: reasons1[0].label }) };
+  }).sort((a, b) => order[a.dimension] - order[b.dimension] || Number(!!a.hidden) - Number(!!b.hidden) || (b.videos ?? 0) - (a.videos ?? 0));
 }

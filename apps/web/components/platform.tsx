@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { MarketplaceFunnel, PlatformAnalytics } from "@contracts/types";
+import type { BenchmarkRow, MarketplaceFunnel, PlatformAnalytics } from "@contracts/types";
 import { api, isMock, type AnalyticsFilter } from "@/lib/api";
 import { count, eur, PLATFORM } from "@/lib/format";
 import { useLoad } from "@/lib/hooks";
@@ -38,6 +38,7 @@ export function PlatformScreen() {
       ["Videos with transcripts", pct(p.coverage.withTranscriptPct), "spoken words kept for search and checks"],
       ["Clips with transcripts", pct(p.coverage.clipsWithTranscriptPct), `of ${count(p.coverage.clips)} clips · ${pct(p.coverage.creatorsWithTagsPct)} of profiles have tags`],
     ]} />}
+    <Benchmarks rows={p.benchmarks} floor={p.benchmarkMinCreators} note={note} />
     <Stats title="Marketplace" note="now · clips in the selected period" stats={[
       ["Brands", count(p.brands)],
       ["Creators", count(p.creators), "creator profiles"],
@@ -136,5 +137,42 @@ function Funnel({ funnel: f, note }: { funnel: MarketplaceFunnel; note: string }
       <div className="figure"><strong>{eur(f.gmvEur)}</strong><span>GMV: paid out for videos, fees included</span></div>
       <div className="figure"><strong>{pct(f.takeRatePct)}</strong><span>take rate (fees ÷ GMV)</span></div>
     </dl>
+  </section>;
+}
+
+const DIMENSIONS: [BenchmarkRow["dimension"], string][] = [["TAG", "Niche"], ["CITY", "City"], ["PLATFORM", "Platform"]];
+
+/** Market numbers per niche, city or platform: the data product. Small segments stay hidden to protect creators. */
+function Benchmarks({ rows, floor, note }: { rows: BenchmarkRow[]; floor: number; note: string }) {
+  const [dimension, setDimension] = useState<BenchmarkRow["dimension"]>("TAG");
+  const shown = rows.filter(row => row.dimension === dimension);
+  const hidden = shown.filter(row => row.hidden).length;
+  return <section className="panel stack">
+    <div className="between">
+      <div><h2>Benchmarks</h2><p className="muted">What creators cost and deliver, per segment · {note}</p></div>
+      <div className="tabs" role="group" aria-label="Benchmark by">
+        {DIMENSIONS.map(([key, label]) => <button key={key} type="button" aria-pressed={dimension === key} onClick={() => setDimension(key)}>{label}</button>)}
+      </div>
+    </div>
+    {shown.length ? <div className="table-scroll"><table>
+      <thead><tr><th>{DIMENSIONS.find(([key]) => key === dimension)?.[1]}</th><th className="amount">Creators</th><th className="amount">Videos</th>
+        <th className="amount">Pass rate</th><th className="amount">Median price</th><th className="amount">Avg. views</th>
+        <th className="amount">Per 1,000 views</th><th>Top rejection reason</th></tr></thead>
+      <tbody>{shown.map(row => <tr key={row.segment}>
+        <td>{row.dimension === "PLATFORM" ? PLATFORM[row.segment as keyof typeof PLATFORM] ?? row.segment : row.segment}</td>
+        {row.hidden
+          ? <td colSpan={7} className="muted">Hidden: fewer than {floor} creators, so no one’s prices or results can be identified</td>
+          : <>
+            <td className="amount">{count(row.creators ?? 0)}</td><td className="amount">{count(row.videos ?? 0)}</td>
+            <td className="amount">{row.passRatePct === undefined ? "—" : `${row.passRatePct}%`}</td>
+            <td className="amount">{row.medianCostPerPaidVideoEur === undefined ? "—" : eur(row.medianCostPerPaidVideoEur)}</td>
+            <td className="amount">{row.avgViews === undefined ? "—" : count(row.avgViews)}</td>
+            <td className="amount">{row.costPer1000ViewsEur === undefined ? "—" : eur(row.costPer1000ViewsEur)}</td>
+            <td className="muted">{row.topRejectionReason ?? "—"}</td>
+          </>}
+      </tr>)}</tbody>
+    </table></div> : <p className="muted">No videos in this period.</p>}
+    {hidden > 0 && <p className="muted">{hidden} of {shown.length} segments are hidden until at least {floor} creators are in them.
+      Benchmarks are anonymous by design: the numbers brands could buy describe a market, never a person.</p>}
   </section>;
 }

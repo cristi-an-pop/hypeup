@@ -49,6 +49,8 @@ class Settings:
     platform_fee_pct: Decimal = field(default_factory=lambda: Decimal(env("PLATFORM_FEE_PCT", "10")))
     # cache: cached demo numbers (contracts/fixtures/post-metrics.json). Scraping real posts is not built yet.
     metrics_source: str = field(default_factory=lambda: env("METRICS_SOURCE", "cache"))
+    # Platform benchmarks show a segment's numbers only with at least this many creators in it (never below 2).
+    benchmark_min_creators: int = field(default_factory=lambda: max(2, int(env("BENCHMARK_MIN_CREATORS", "5"))))
     metrics_recheck_max_days: int = field(default_factory=lambda: int(env("METRICS_RECHECK_MAX_DAYS", "5")))
     metrics_recheck_interval_hours: int = field(default_factory=lambda: int(env("METRICS_RECHECK_INTERVAL_HOURS", "24")))
     # Signs demo login tokens. The default is fine for a local demo; set API_TOKEN_SECRET anywhere shared.

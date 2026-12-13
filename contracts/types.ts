@@ -419,6 +419,17 @@ export interface DataCoverage {
   withMeasuredViewsPct?: number; withTranscriptPct?: number; clips: number; clipsWithTranscriptPct?: number; creatorsWithTagsPct?: number;
 }
 
+// Market numbers for one segment (niche tag, city or platform). Segments under benchmarkMinCreators creators are
+// hidden and carry no numbers, so no single creator's price or results can be read from them.
+export interface BenchmarkRow {
+  dimension: "TAG" | "CITY" | "PLATFORM";
+  segment: string;
+  hidden?: boolean;
+  creators?: number; videos?: number; passRatePct?: number;
+  medianCostPerPaidVideoEur?: Eur; // what brands paid per video, fee included
+  avgViews?: number; costPer1000ViewsEur?: Eur; topRejectionReason?: string;
+}
+
 // GET /platform/analytics?days= (HypeUp team only).
 export interface PlatformAnalytics {
   brands: number; creators: number; events: number; openEvents: number;
@@ -441,6 +452,8 @@ export interface PlatformAnalytics {
   economics?: UnitEconomics;
   funnel?: MarketplaceFunnel;
   coverage?: DataCoverage;
+  benchmarks: BenchmarkRow[]; // every segment with videos in the period
+  benchmarkMinCreators: number; // privacy floor for showing a segment's numbers
 }
 
 // Filters (query): days = 7 | 30 | 90 (absent = all time) and campaignId. Budget, held and returned stay current amounts.
