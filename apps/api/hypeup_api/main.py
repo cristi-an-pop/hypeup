@@ -38,6 +38,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     store = Store(settings.database_path)
     seed(store)
+    if settings.synthetic_demo:  # fictional brands, creators and videos for the jury demo (ids start with "syn")
+        from . import synthetic
+        synthetic.load(store, settings)
     store.sweepers.append(lambda: payouts.expire_waiting(store, settings))
     store.before_close.append(lambda campaign_id: payouts.final_checks(store, settings, campaign_id))
     audit.resume_unfinished(store, settings)
