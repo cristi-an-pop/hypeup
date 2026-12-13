@@ -23,6 +23,7 @@ import { ClipTimeline } from "./clip-timeline";
 import { LivePanel } from "./live";
 import { Badge, Dialog, useMedia, VideoPicker, Waiting } from "./ui";
 import { XRayVideoPlayer } from "./xray-player";
+import { ExportMenu } from "./export-menu";
 
 const ASPECT_OPTIONS: AspectRatio[] = ["9:16", "1:1", "16:9"];
 
@@ -583,6 +584,7 @@ export function ClipsTab({ event, standalone }: { event: Campaign; standalone?: 
                     <DownloadSimple size={16} aria-hidden /> .mp4
                   </a>
                 )}
+                <ExportMenu event={event} footage={clipFootage} clip={selectedClip && !isBusy(selectedClip) ? selectedClip : undefined} />
               </div>
             </div>
 

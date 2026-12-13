@@ -69,6 +69,8 @@ export interface Api {
   brandAnalytics(filter?: AnalyticsFilter): Promise<BrandAnalytics>;
   influencerAnalytics(filter?: AnalyticsFilter): Promise<InfluencerAnalytics>;
   /** HypeUp team only: the whole marketplace. */
+  /** Brand: a recording's clips for editing programs (xml, edl, zip); anyone allowed to see a clip: its subtitles (srt). */
+  exportClips(kind: ExportKind, id: string): Promise<void>;
   platformAnalytics(filter?: AnalyticsFilter): Promise<PlatformAnalytics>;
   uploadFootage(campaignId: string, video: File): Promise<Footage>;
   footage(campaignId: string): Promise<Footage[]>;
@@ -95,6 +97,30 @@ export const writeSession = (session: Session) => sessionStorage.setItem(SESSION
 
 /** Files served by the api come back as /media/... paths. */
 export const serverUrl = (url: string) => url.startsWith("/media/") ? BASE + url : url;
+
+export type ExportKind = "xml" | "edl" | "zip" | "srt";
+
+/** Downloads an export file (signed in, so not a plain link) and hands it to the browser as a file. */
+async function download(path: string) {
+  const token = readSession()?.token;
+  let response: Response;
+  try {
+    response = await fetch(BASE + path, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  } catch {
+    throw new ApiError(0, "OFFLINE", "Can’t reach the HypeUp server. Check that it’s running, then try again.");
+  }
+  if (!response.ok) {
+    const error = (await response.json().catch(() => null))?.error;
+    throw new ApiError(response.status, error?.code ?? "HTTP_ERROR", error?.message ?? `The server answered with an error (${response.status}).`);
+  }
+  const name = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? "hypeup-export";
+  const url = URL.createObjectURL(await response.blob());
+  const link = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 
 async function call<T>(method: string, path: string, body?: object | FormData, options?: Pick<RequestInit, "cache" | "signal">): Promise<T> {
   const token = readSession()?.token;
@@ -157,6 +183,7 @@ const httpApi: Api = {
   mySubmissions: () => call("GET", "/influencers/me/submissions"),
   brandAnalytics: filter => call("GET", "/brands/me/analytics" + query(filter)),
   influencerAnalytics: filter => call("GET", "/influencers/me/analytics" + query(filter)),
+  exportClips: (kind, id) => download(kind === "srt" ? `/clips/${id}/export/srt` : `/footage/${id}/export/${kind}`),
   platformAnalytics: filter => call("GET", "/platform/analytics" + query({ days: filter?.days })),
   uploadFootage: (key, video) => call("POST", `/campaigns/${id(key)}/footage`, upload("video", video)),
   footage: key => call("GET", `/campaigns/${id(key)}/footage`),

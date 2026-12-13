@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { PlatformAnalytics } from "@contracts/types";
+import type { MarketplaceFunnel, PlatformAnalytics } from "@contracts/types";
 import { api, isMock, type AnalyticsFilter } from "@/lib/api";
 import { count, eur, PLATFORM } from "@/lib/format";
 import { useLoad } from "@/lib/hooks";
@@ -25,6 +25,19 @@ export function PlatformScreen() {
       <VideosChart points={p.timeline} />
       <MoneyChart points={p.timeline} title="Platform fees per day" />
     </section>
+    {p.economics && <Stats title="Unit economics" note={`${note} · AI cost in USD as billed, fees in EUR`} stats={[
+      ["AI cost per check", usd(p.economics.aiCostPerCheckUsd), `${count(p.economics.checks)} checks · ${usd(p.economics.aiCostUsd)} in total`],
+      ["AI cost per paid video", usd(p.economics.aiCostPerPaidVideoUsd), p.economics.checksPerPaidVideo === undefined ? undefined : `${p.economics.checksPerPaidVideo} checks per paid video`],
+      ["Fee per paid video", p.economics.feePerPaidVideoEur === undefined ? "—" : eur(p.economics.feePerPaidVideoEur), "what HypeUp earns"],
+      ["Platform revenue", eur(p.feesEur), "fees on paid videos"],
+    ]} />}
+    {p.funnel && <Funnel funnel={p.funnel} note={note} />}
+    {p.coverage && <Stats title="Data coverage" note={`how complete and trustworthy our data is · videos: ${periodNote(filter)}, creators and clips: all`} stats={[
+      ["Verified creators", pct(p.coverage.verifiedPct), `${count(p.coverage.verifiedCreators)} of ${count(p.coverage.creators)} connected TikTok or YouTube, and agreed brands see it`],
+      ["Videos with real views", pct(p.coverage.withMeasuredViewsPct), `of ${count(p.coverage.videosChecked)} checked videos`],
+      ["Videos with transcripts", pct(p.coverage.withTranscriptPct), "spoken words kept for search and checks"],
+      ["Clips with transcripts", pct(p.coverage.clipsWithTranscriptPct), `of ${count(p.coverage.clips)} clips · ${pct(p.coverage.creatorsWithTagsPct)} of profiles have tags`],
+    ]} />}
     <Stats title="Marketplace" note="now · clips in the selected period" stats={[
       ["Brands", count(p.brands)],
       ["Creators", count(p.creators), "creator profiles"],
@@ -95,4 +108,33 @@ function Board({ title, note, head, rows, empty }: { title: string; note: string
       </tr>)}</tbody>
     </table></div> : <p className="muted">{empty}</p>}
   </div>;
+}
+
+const usd = (value?: number) => value === undefined ? "—" : value === 0 ? "$0" : value < 0.01 ? `$${value.toFixed(4)}` : `$${value.toFixed(2)}`;
+const pct = (value?: number) => value === undefined ? "—" : `${value}%`;
+
+/** Videos received to paid as one horizontal bar per step, each sized against the videos received. */
+function Funnel({ funnel: f, note }: { funnel: MarketplaceFunnel; note: string }) {
+  const steps: [string, number, string?][] = [
+    ["Videos received", f.videosReceived],
+    ["Passed every rule", f.videosPassed, f.videosReceived ? `${Math.round(100 * f.videosPassed / f.videosReceived)}% of received` : undefined],
+    ["Paid", f.videosPaid, f.videosReceived ? `${Math.round(100 * f.videosPaid / f.videosReceived)}% of received` : undefined],
+  ];
+  const top = Math.max(f.videosReceived, 1);
+  return <section className="panel stack">
+    <div className="between"><h2>Marketplace funnel</h2><span className="muted">{note}</span></div>
+    <div className="funnel">
+      <p className="muted">{count(f.eventsWithVideos)} of {count(f.events)} events got videos
+        {f.medianHoursToFirstVideo !== undefined && <> · first video {f.medianHoursToFirstVideo < 1 ? "within the first hour" : `after ${f.medianHoursToFirstVideo} h`} (median)</>}</p>
+      {steps.map(([label, value, hint]) => <div key={label} className="funnel-step">
+        <span>{label}</span>
+        <span className="funnel-bar"><span style={{ width: `${Math.max(value ? 2 : 0, 100 * value / top)}%` }} /></span>
+        <strong>{count(value)}</strong>{hint ? <small className="muted">{hint}</small> : <small />}
+      </div>)}
+    </div>
+    <dl className="figures">
+      <div className="figure"><strong>{eur(f.gmvEur)}</strong><span>GMV: paid out for videos, fees included</span></div>
+      <div className="figure"><strong>{pct(f.takeRatePct)}</strong><span>take rate (fees ÷ GMV)</span></div>
+    </dl>
+  </section>;
 }

@@ -285,6 +285,10 @@ export class MockApi implements Api {
     return this.query((db, user) => db.ledger.filter(row => row.type === "RELEASE" && row.influencerId === this.profile(db, user).id));
   }
 
+  exportClips(): Promise<void> {
+    return this.query(() => { throw new ApiError(503, "NEEDS_SERVER", "Exports are made by the HypeUp server. They aren’t available in offline mode."); });
+  }
+
   platformAnalytics(filter: AnalyticsFilter = {}) {
     return this.query((db, user): PlatformAnalytics => {
       if (user.role !== "ADMIN") throw new ApiError(403, "FORBIDDEN", "Only the HypeUp team can see platform analytics.");
@@ -314,6 +318,7 @@ export class MockApi implements Api {
           recordings: db.footage.length, clips: db.clips.length, ledgerRows: db.ledger.length, storageMb: 0 },
         timeline: timeline(this.now(), videos, money.filter(row => row.type === "FEE"), paid, filter.days),
         ...rankings(db, videos, money, paid),
+        ...business(db, videos, money, paid, since),
       };
     });
   }
@@ -836,5 +841,44 @@ function rankings(db: Db, videos: Submission[], money: LedgerEntry[], paid: Set<
     topEvents: [...db.campaigns].sort((a, b) => get(paidEvent, b.id) - get(paidEvent, a.id) || get(received, b.id) - get(received, a.id))
       .slice(0, 5).map(row => ({ campaignId: row.id, title: row.title, brandName: brandName(row.brandId),
         videosReceived: get(received, row.id), videosPaid: get(paidEvent, row.id), spentEur: cents(get(spent, row.id)) })),
+  };
+}
+
+/** Unit economics, funnel and data coverage, same definitions as the api's platform analytics. */
+function business(db: Db, videos: Submission[], money: LedgerEntry[], paid: Set<string | undefined>, since?: string) {
+  const pct = (part: number, whole: number) => whole ? Math.round(1000 * part / whole) / 10 : undefined;
+  const ids = new Set(videos.map(row => row.id));
+  const cards = db.scorecards.filter(card => ids.has(card.submissionId));
+  const fees = money.filter(row => row.type === "FEE").reduce((sum, row) => sum + row.amountEur, 0);
+  const gmv = fees + money.filter(row => row.type === "RELEASE").reduce((sum, row) => sum + row.amountEur, 0);
+  const aiCostUsd = Math.round(cards.reduce((sum, card) => sum + card.auditCostUsd, 0) * 10000) / 10000;
+  const first = new Map<string, string>();
+  for (const row of videos) if (!first.has(row.campaignId) || row.submittedAt < first.get(row.campaignId)!) first.set(row.campaignId, row.submittedAt);
+  const hours = [...first].flatMap(([id, at]) => {
+    const event = db.campaigns.find(row => row.id === id);
+    return event ? [Math.max(0, (Date.parse(at) - Date.parse(event.createdAt)) / 3_600_000)] : [];
+  }).sort((x, y) => x - y);
+  const mid = Math.floor(hours.length / 2);
+  const median = hours.length ? Math.round((hours.length % 2 ? hours[mid] : (hours[mid - 1] + hours[mid]) / 2) * 10) / 10 : undefined;
+  return {
+    economics: {
+      checks: cards.length, aiCostUsd,
+      ...(cards.length && { aiCostPerCheckUsd: Math.round(aiCostUsd / cards.length * 10000) / 10000 }),
+      ...(paid.size && { aiCostPerPaidVideoUsd: Math.round(aiCostUsd / paid.size * 10000) / 10000,
+        feePerPaidVideoEur: cents(fees / paid.size), checksPerPaidVideo: Math.round(10 * cards.length / paid.size) / 10 }),
+    },
+    funnel: {
+      events: db.campaigns.filter(row => !since || row.createdAt >= since).length, eventsWithVideos: first.size,
+      videosReceived: videos.length, videosPassed: videos.filter(row => row.status === "VERIFIED").length, videosPaid: paid.size,
+      gmvEur: cents(gmv), ...(gmv && { takeRatePct: pct(fees, gmv) }), ...(median !== undefined && { medianHoursToFirstVideo: median }),
+    },
+    coverage: {
+      creators: db.influencers.length, verifiedCreators: 0, ...(db.influencers.length && { verifiedPct: 0 }),
+      videosChecked: cards.length,
+      ...(cards.length && { withMeasuredViewsPct: pct(cards.filter(card => card.metrics.views !== null).length, cards.length),
+        withTranscriptPct: pct(cards.filter(card => card.transcript.trim()).length, cards.length) }),
+      clips: db.clips.length, ...(db.clips.length && { clipsWithTranscriptPct: pct(db.clips.filter(clip => clip.transcriptWords?.length).length, db.clips.length) }),
+      ...(db.influencers.length && { creatorsWithTagsPct: pct(db.influencers.filter(row => row.tags.length).length, db.influencers.length) }),
+    },
   };
 }

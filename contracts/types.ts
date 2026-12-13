@@ -403,6 +403,22 @@ export interface CreatorRank { influencerId: string; handle: string; platform: S
 export interface BrandRank { brandId: string; name: string; events: number; videosPaid: number; spentEur: Eur }
 export interface EventRank { campaignId: string; title: string; brandName: string; videosReceived: number; videosPaid: number; spentEur: Eur }
 
+// AI cost (USD, as billed) against platform fees (EUR) in the period; shown side by side, not converted.
+export interface UnitEconomics {
+  checks: number; aiCostUsd: number; aiCostPerCheckUsd?: number; aiCostPerPaidVideoUsd?: number;
+  feePerPaidVideoEur?: Eur; checksPerPaidVideo?: number;
+}
+// From events to paid videos, and the money that moved through HypeUp (GMV = payouts + fees).
+export interface MarketplaceFunnel {
+  events: number; eventsWithVideos: number; videosReceived: number; videosPassed: number; videosPaid: number;
+  gmvEur: Eur; takeRatePct?: number; medianHoursToFirstVideo?: number;
+}
+// How complete and trustworthy the data is, and how much creators agreed to share (percentages 0..100).
+export interface DataCoverage {
+  creators: number; verifiedCreators: number; verifiedPct?: number; videosChecked: number;
+  withMeasuredViewsPct?: number; withTranscriptPct?: number; clips: number; clipsWithTranscriptPct?: number; creatorsWithTagsPct?: number;
+}
+
 // GET /platform/analytics?days= (HypeUp team only).
 export interface PlatformAnalytics {
   brands: number; creators: number; events: number; openEvents: number;
@@ -422,6 +438,9 @@ export interface PlatformAnalytics {
   topCreators: CreatorRank[]; // by earnings, then paid videos; at most 5 (all in the period)
   topBrands: BrandRank[]; // by spend; at most 5
   topEvents: EventRank[]; // by paid videos, then received; at most 5
+  economics?: UnitEconomics;
+  funnel?: MarketplaceFunnel;
+  coverage?: DataCoverage;
 }
 
 // Filters (query): days = 7 | 30 | 90 (absent = all time) and campaignId. Budget, held and returned stay current amounts.

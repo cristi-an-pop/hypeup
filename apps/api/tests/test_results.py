@@ -126,5 +126,13 @@ def test_platform_analytics_for_the_team_only(client):
     assert body["topCreators"][0]["passRatePct"] == 100.0 and len(body["topCreators"]) == 2
     assert body["topBrands"][0]["name"] == "VOLT Energy" and body["topBrands"][0]["spentEur"] == 100.0
     assert body["topEvents"][0]["campaignId"] == EVENT and body["topEvents"][0]["videosPaid"] == 1
+    econ, funnel, cover = body["economics"], body["funnel"], body["coverage"]
+    assert econ["checks"] == 2 and econ["checksPerPaidVideo"] == 2.0 and econ["feePerPaidVideoEur"] == 10.0
+    assert econ["aiCostUsd"] >= 0 and "aiCostPerCheckUsd" in econ
+    assert (funnel["videosReceived"], funnel["videosPassed"], funnel["videosPaid"]) == (2, 1, 1)
+    assert funnel["gmvEur"] == 100.0 and funnel["takeRatePct"] == 10.0 and funnel["eventsWithVideos"] == 1
+    assert funnel["medianHoursToFirstVideo"] >= 0
+    assert cover["videosChecked"] == 2 and cover["creators"] >= 4 and cover["verifiedCreators"] == 0
+    assert 0 <= cover["creatorsWithTagsPct"] <= 100
     for user in ("usr_brand_volt", "usr_inf_andrei"):
         assert client.get("/platform/analytics", headers=auth(client, user)).status_code == 403

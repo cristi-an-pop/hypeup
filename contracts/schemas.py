@@ -636,6 +636,42 @@ class EventRank(BaseModel):
     spentEur: Eur
 
 
+class UnitEconomics(BaseModel):
+    """What the AI checks cost against what HypeUp earns, in the period. AI cost is in USD (as the providers bill it);
+    fees are in EUR. They are shown side by side, not converted."""
+    checks: Count  # videos checked by the AI (scorecards)
+    aiCostUsd: float  # sum of AuditScorecard.auditCostUsd
+    aiCostPerCheckUsd: Optional[float] = None
+    aiCostPerPaidVideoUsd: Optional[float] = None  # every check (also rejected ones) divided by paid videos
+    feePerPaidVideoEur: Optional[Eur] = None  # platform fee earned per paid video
+    checksPerPaidVideo: Optional[float] = None  # how many videos are checked for each one that gets paid
+
+
+class MarketplaceFunnel(BaseModel):
+    """From events to paid videos, in the period, and the money that moved through HypeUp."""
+    events: Count  # events (all, or created in the period)
+    eventsWithVideos: Count
+    videosReceived: Count
+    videosPassed: Count  # passed every rule (VERIFIED), paid or not yet
+    videosPaid: Count
+    gmvEur: Eur  # gross merchandise value: everything brands paid out for videos (payouts + fees)
+    takeRatePct: Optional[float] = None  # fees / GMV
+    medianHoursToFirstVideo: Optional[float] = None  # event created -> first video, for events with videos
+
+
+class DataCoverage(BaseModel):
+    """How complete and trustworthy the data is, and how much of it creators agreed to share. Percentages 0..100."""
+    creators: Count
+    verifiedCreators: Count  # connected TikTok or YouTube (and were told brands see these numbers)
+    verifiedPct: Optional[float] = None
+    videosChecked: Count
+    withMeasuredViewsPct: Optional[float] = None  # checked videos with view numbers (post link or connected account)
+    withTranscriptPct: Optional[float] = None  # checked videos with spoken words
+    clips: Count
+    clipsWithTranscriptPct: Optional[float] = None
+    creatorsWithTagsPct: Optional[float] = None  # profiles complete enough for matching
+
+
 class PlatformAnalytics(BaseModel):
     """GET /platform/analytics?days= (HypeUp team only). Same period rule as the other Analytics pages."""
     brands: Count
@@ -663,6 +699,9 @@ class PlatformAnalytics(BaseModel):
     topCreators: List[CreatorRank] = Field(default_factory=list)  # by earnings, then paid videos; at most 5
     topBrands: List[BrandRank] = Field(default_factory=list)  # by spend; at most 5
     topEvents: List[EventRank] = Field(default_factory=list)  # by paid videos, then received; at most 5
+    economics: Optional[UnitEconomics] = None
+    funnel: Optional[MarketplaceFunnel] = None
+    coverage: Optional[DataCoverage] = None
 
 
 class BrandAnalytics(BaseModel):

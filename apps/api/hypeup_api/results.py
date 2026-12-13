@@ -18,8 +18,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from contracts.schemas import (AuditScorecard, BrandAnalytics, BrandRank, Campaign, CreatorRank, DataInventory, EventRank,
-                               EventResults,
+from contracts.schemas import (AuditScorecard, EventClip, BrandAnalytics, BrandRank, Campaign, CreatorRank, DataCoverage,
+                               DataInventory, EventRank, EventResults, MarketplaceFunnel, UnitEconomics,
                                InfluencerAnalytics, InfluencerEventAnalytics, PlatformAnalytics, PlatformCount,
                                RejectionReason, TagCount, TimelinePoint, User)
 
@@ -306,7 +306,58 @@ def platform_analytics(request: Request, days: Optional[int] = None, _: User = D
         data=inventory,
         timeline=_timeline(videos, [r for r in ledger if r["type"] == "FEE"], paid_ids, days),
         **_rankings(store, campaigns, influencers, videos, ledger, paid_ids),
+        **_business(store, campaigns, influencers, videos, ledger, cards, paid_ids, since),
     )
+
+
+def _pct(part: int, whole: int) -> float | None:
+    return round(100 * part / whole, 1) if whole else None
+
+
+def _business(store: Store, campaigns, influencers, videos, ledger, cards, paid_ids, since) -> dict:
+    """Unit economics, the marketplace funnel and data coverage: the data-platform view of the period."""
+    fees = sum(r["amount_cents"] for r in ledger if r["type"] == "FEE")
+    gmv = fees + sum(r["amount_cents"] for r in ledger if r["type"] == "RELEASE")
+    paid = len(paid_ids)
+    ai_cost = round(sum(card.auditCostUsd for card in cards), 4)
+    economics = UnitEconomics(
+        checks=len(cards), aiCostUsd=ai_cost,
+        aiCostPerCheckUsd=round(ai_cost / len(cards), 4) if cards else None,
+        aiCostPerPaidVideoUsd=round(ai_cost / paid, 4) if paid else None,
+        feePerPaidVideoEur=db.eur(round(fees / paid)) if paid else None,
+        checksPerPaidVideo=round(len(cards) / paid, 1) if paid else None)
+
+    events = [k for k in campaigns if not since or k.createdAt.isoformat() >= since]
+    first = {}
+    for v in videos:
+        first[v["campaign_id"]] = min(first.get(v["campaign_id"], v["submitted_at"]), v["submitted_at"])
+    created = {k.id: k.createdAt for k in campaigns}
+    hours = sorted(max(0.0, (clock.parse(at) - created[cid]).total_seconds() / 3600) for cid, at in first.items() if cid in created)
+    median = None
+    if hours:
+        mid = len(hours) // 2
+        median = round(hours[mid] if len(hours) % 2 else (hours[mid - 1] + hours[mid]) / 2, 1)
+    funnel = MarketplaceFunnel(
+        events=len(events), eventsWithVideos=len(first), videosReceived=len(videos),
+        videosPassed=sum(1 for v in videos if v["status"] == "VERIFIED"), videosPaid=paid,
+        gmvEur=db.eur(gmv), takeRatePct=_pct(fees, gmv), medianHoursToFirstVideo=median)
+
+    with store.conn() as c:
+        tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        verified = set()
+        for table in ("social_accounts", "youtube_accounts"):  # connected-account tables exist where OAuth is on
+            if table in tables:
+                verified |= {r[0] for r in c.execute(f"SELECT influencer_id FROM {table}")}
+        clip_docs = [EventClip.model_validate_json(r[0]) for r in c.execute("SELECT doc FROM clips")]
+    coverage = DataCoverage(
+        creators=len(influencers), verifiedCreators=len(verified & {i.id for i in influencers}),
+        verifiedPct=_pct(len(verified & {i.id for i in influencers}), len(influencers)),
+        videosChecked=len(cards),
+        withMeasuredViewsPct=_pct(sum(1 for card in cards if card.metrics.views is not None), len(cards)),
+        withTranscriptPct=_pct(sum(1 for card in cards if card.transcript.strip()), len(cards)),
+        clips=len(clip_docs), clipsWithTranscriptPct=_pct(sum(1 for k in clip_docs if k.transcriptWords), len(clip_docs)),
+        creatorsWithTagsPct=_pct(sum(1 for i in influencers if i.tags), len(influencers)))
+    return {"economics": economics, "funnel": funnel, "coverage": coverage}
 
 
 def _rankings(store: Store, campaigns, influencers, videos, ledger, paid_ids) -> dict:

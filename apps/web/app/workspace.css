@@ -476,3 +476,24 @@ span.timeline-clip-label { display: grid; align-items: center; }
   .sidebar:has(a[href="/brand/discovery"]) nav { gap: 0; }
   .sidebar:has(a[href="/brand/discovery"]) nav a { font-size: 11.5px; }
 }
+
+/* Clip Studio export menu (components/export-menu.tsx) */
+.export-menu { position: relative; display: inline-flex; }
+/* Floats under the button like the menu, so a message never widens the toolbar or pushes the button to a new line. */
+.export-note { position: absolute; top: calc(100% + 6px); left: 0; z-index: 19; width: max-content; max-width: 280px; margin: 0; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow), 0 10px 24px -12px #24154633; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.export-note.error { color: var(--error); border-color: var(--error-soft); }
+.export-spinner { box-sizing: border-box; width: 16px; height: 16px; margin: 0; flex: none; }  /* same size as the icon it replaces */
+.export-list { position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; width: 300px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow), 0 12px 32px -12px #24154633; display: flex; flex-direction: column; }
+.export-list button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
+.export-list button small { color: var(--muted); font-weight: 500; font-size: 12px; }
+.export-list button:hover:not(:disabled), .export-list button:focus-visible { background: var(--raised); }
+.export-list button:disabled { opacity: .45; cursor: not-allowed; }
+.export-group { margin: 6px 10px 2px; color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+
+/* Platform funnel (components/platform.tsx): one quiet bar per step, sized against videos received. */
+.funnel { display: flex; flex-direction: column; gap: 8px; }
+.funnel-step { display: grid; grid-template-columns: 150px minmax(0, 1fr) 48px 130px; gap: 12px; align-items: center; font-size: 14px; }
+.funnel-step strong { text-align: right; font-variant-numeric: tabular-nums; }
+.funnel-bar { height: 12px; border-radius: 4px; background: var(--raised); overflow: hidden; }
+.funnel-bar > span { display: block; height: 100%; border-radius: 4px; background: #257de0; }
+@media (max-width: 700px) { .funnel-step { grid-template-columns: 110px minmax(0, 1fr) 40px; } .funnel-step small { display: none; } }
