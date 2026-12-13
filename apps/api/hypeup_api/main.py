@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from contracts.schemas import TAGS, Campaign, Influencer, User
 
-from . import audit, clips, events, export, offers, payouts, results, submissions, suggestions
+from . import audit, clips, events, export, offers, payouts, prices, results, submissions, suggestions
 from .auth import current_user, get_store, make_token
 from .config import Settings
 from .errors import ApiError, install, not_found
@@ -77,6 +77,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(submissions.router)
     app.include_router(offers.router)
     app.include_router(suggestions.router)
+    app.include_router(prices.router)
     app.include_router(clips.router)
     app.include_router(results.router)
     app.include_router(export.router)

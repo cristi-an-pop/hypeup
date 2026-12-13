@@ -495,3 +495,25 @@ export interface SuggestedInfluencer {
   score: number; // 0..1
   reasons: string[]; // e.g. ["3 of 4 tags", "Bucharest", "6.1% engagement"]
 }
+
+/** The middle half of what several other brands paid per video. Only given with enough events or offers behind it. */
+export interface PriceRange {
+  lowEur: Eur;
+  highEur: Eur;
+  samples: number; // events or accepted offers
+  brands: number;
+}
+
+/** Prices for creators of one size. */
+export interface CreatorPrices {
+  minFollowers: number;
+  maxFollowers?: number; // unset = no upper limit
+  accepted?: PriceRange; // offers these creators accepted in the niche
+  market: { offerUsd: number; askUsd: number }; // published typical prices for one video, mostly US deals
+}
+
+export interface PriceGuide {
+  niche?: Tag; // the tag compared with; unset = not enough events from other brands
+  events?: PriceRange;
+  creators: CreatorPrices[]; // smallest first
+}
