@@ -161,8 +161,9 @@ export function ClipsTab({ event, standalone }: { event: Campaign; standalone?: 
   const binClips = useMemo(() => binGroups.flatMap(group => group.clips), [binGroups]);
 
   const selectedClip: EventClip | undefined = useMemo(() => {
-    return ready.find(c => c.id === selectedClipId) ?? binClips[0] ?? ready[0];
-  }, [ready, binClips, selectedClipId]);
+    // Until the recordings load, the groups mix all of them: take the newest clip, which is in the newest recording.
+    return ready.find(c => c.id === selectedClipId) ?? (selectedFootage ? binClips[0] : undefined) ?? ready[0];
+  }, [ready, binClips, selectedClipId, selectedFootage]);
 
   // Keep activeFootageId synced when clips arrive.
   useEffect(() => {
