@@ -1,107 +1,105 @@
 # HYPEUP — Remaining Gaps to Max Score (HackStage 2026)
 
-> [2026-12-12 20:40] [@davidtripon3@gmail.com] Updated audit at `HEAD` (`565d68a`) against the official HackStage 2026 judging rubric (`https://hackstage.ai/rules`: Art. 5.2, 5.5, 5.6, 6.2, 6.3, 7.7). Reflects all evening upgrades across `apps/web`, `apps/api`, and `services/ai-worker`. Legal-specific gaps remain tracked in [legal-gaps-and-proposed-fixes.md](legal-gaps-and-proposed-fixes.md).
+> [2026-12-12 15:56] [@davidtripon3@gmail.com] Audit of the current project state (`HEAD` `ab06340`) against the official HackStage 2026 judging rubric (`https://hackstage.ai/rules`: Art. 5.2, 5.5, 5.6, 6.2, 6.3, 7.7) and remaining work needed to reach a 4.0 / 4.0 score. Legal-specific gaps are tracked separately in [legal-gaps-and-proposed-fixes.md](legal-gaps-and-proposed-fixes.md).
 
 ---
 
-## 1. Current Project Snapshot (20:40)
+## 1. Current Project Snapshot (15:56)
 
-> [2026-12-12 20:40] [@davidtripon3@gmail.com] All three services are running, heavily upgraded, and backed by 119 automated tests.
+> [2026-12-12 15:56] [@davidtripon3@gmail.com] All three services are now implemented on `main`.
 
-- **`apps/api` (Port 8000 — SWE 2):** **82 passing tests.** M0–M3 complete + 16 bug fixes + `POST /submissions/{id}/review` + `GET /campaigns/{id}/footage` + `DELETE /campaigns/{id}` + multi-video offers (`videoCount`/`videosPaid`) + offer withdrawal (`POST /offers/{id}/withdraw`) + `EventClip.phrase`.
-- **`services/ai-worker` (Port 8001 — SWE 3):** **37 passing tests.** Full live AI (`MOCK_AI=false`) upgraded with:
-  - Local **YAMNet** audio event detection (`mediapipe` + `yamnet.tflite` 3.94 MB, zero TensorFlow),
-  - **Gemini Watch** + Block-Wise WSC clip fusion with grounded **`EventClip.reason`**,
-  - **Dynamic pan-and-scan 9:16 reframing** (`x(t)/y(t)` tracking) + 20fps smooth bbox overlay + export logo re-check,
-  - **Deepgram Nova-3 dynamic Romanian keyterm prompting** + word-aligned compound/fuzzy matching (blocks false positives like `"bolt"`/`"revolt"` → `"VOLT"`),
-  - Measured costs & speeds: `~$0.01` / `~7.5s` per audit, `$0.007–$0.015` / `~6–11s` per full watch+clip batch, `~160ms` hook burn-in.
-- **`apps/web` (Port 3000 — SWE 1):** Redesigned landing page, full Brand & Influencer workflows, rule builder with live logo-size preview, **Brand `Approve / Reject` buttons on `NEEDS_REVIEW`** (with live budget check + inline top-up), **`Fix and resubmit`** for rejected creators, **detected frames sorted first** on `scorecard.tsx`, offer withdrawal, processing video cards, **Organic Creator Discovery preview** (`/brand/discovery`), and **Connect a live** (Highlights, Sponsor, and Romanian phrase `Said "…"` via TikTok link or **Camera test**).
-- **Stage Script:** Updated 4-minute pitch speech + 7-question Q&A cheat sheet pushed to [docs/pitch-speech-draft.md](pitch-speech-draft.md).
+- **`apps/api` (Port 8000 — SWE 2):** M0–M3 complete, 16 bug-review fixes, `POST /submissions/{id}/review`, `GET /campaigns/{id}/footage`, multi-video offers (73 tests). *(5 uncommitted working-tree files for multi-video offers/contracts.)*
+- **`services/ai-worker` (Port 8001 — SWE 3):** C1–C6 complete, FFmpeg-missing guard & `run.sh` landed, 12/12 tests passing. Live `MOCK_AI=false` verified: `~7.5s` / `$0.009–$0.013` per audit, `$0.002–$0.005` per clip batch, `159ms` hook re-render.
+- **`apps/web` (Port 3000 — SWE 1):** W1–W8 + L2 landed: landing page with LiquidGlass hero & role switcher, Brand Event dashboard with held-funds bar, Videos + Transactions split, Suggested Influencers, Blind Offers + inline `BUDGET_EXHAUSTED` Top-Up, animated Scorecard with aligned green/red `box2d` overlays, Influencer submission flow with live caption checklist + downloadable event clips, and **Connect a live** (including **Camera test** + Romanian phrase detection).
 
 ---
 
 ## 2. Official HackStage Rubric vs. Current Estimated Score
 
-> [2026-12-12 20:40] [@davidtripon3@gmail.com] Scale 1–4 per criterion; minimum weighted average 2.50 to qualify for prizes (Art. 7.7).
+> [2026-12-12 15:56] [@davidtripon3@gmail.com] Scale 1–4 per criterion; minimum weighted average 2.50 to qualify for prizes (Art. 7.7).
 
-| Criterion | Weight | Tiebreaker | Prev (15:56) | Now (20:40) | Remaining Gaps Blocking 4.0 / 4.0 |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **Impact** | **30%** | 1st | ~3.1 / 4 | **~3.5 / 4** | No campaign ROI KPI strip (`brand-event.tsx`); `auditCostUsd` & `latencyMs` still hidden on `scorecard.tsx` |
-| **Functionality** | **25%** | 2nd | ~3.2 / 4 | **~3.6 / 4** | Missing `GET /influencers/me/submissions`; default `minLogoAreaPct` still `2.0%`; final online+offline E2E pass on 2 owned spoken Romanian clips |
-| **Originality** | **20%** | — | ~3.4 / 4 | **~3.7 / 4** | Stage execution: show PASS + FAIL + `NEEDS_REVIEW` + dynamic 9:16 pan-and-scan (`reason`) + 160ms hook (+ `Camera test` phrase clip if rehearsed) |
-| **Applicability** | **15%** | — | ~2.8 / 4 | **~3.1 / 4** | `LivePanel` still defaults to `TIKTOK` (`yt-dlp`); lingering `Red Bull`/`Monster`/`Beach, Please!` in fixtures; pricing tiers still TBD in docs |
-| **Presentation** *(+ Art. 5.2/5.5)* | **10%** | — | ~1.5 / 4 | **~2.2 / 4** | **Biggest remaining gap:** no pitch slides, no backup demo video, root `README.md` outdated & missing mandatory **Art. 5.2** AI/OSS disclosure |
-
----
-
-## 3. Completed Since 15:56
-
-> [2026-12-12 20:40] [@davidtripon3@gmail.com] Major gaps closed during the afternoon/evening sprint.
-
-- [x] **Brand Human-in-the-Loop UI (`NEEDS_REVIEW` Approve / Reject):** Wired in `apps/web/components/scorecard.tsx` with live budget validation & inline Top-Up (`POST /submissions/{id}/review`), plus `Fix and resubmit` on `REJECTED`.
-- [x] **Detected Frames Prioritized First:** `apps/web/components/scorecard.tsx` sorts `auditedFrames` with `detections.length > 0` first.
-- [x] **Organic Creator Discovery Preview:** Built at `apps/web/app/brand/discovery/page.tsx` (filters, shortlist, match details, editable invite previews, zero scraping).
-- [x] **Dynamic 9:16 Pan-and-Scan, Local YAMNet, Gemini Watch (`reason`), & Deepgram Keyterms:** All shipped and verified (`37/37` worker tests).
-- [x] **Offer Withdrawal, Multi-Video Offers, Event Deletion API, & Live Phrase Labels (`Said "…"`):** Shipped (`82` API tests).
-- [x] **Updated 4-Minute Stage Speech & Q&A Sheet:** Pushed to `docs/pitch-speech-draft.md`.
+| Criterion | Weight | Tiebreaker | Current Est. | Key Gaps Blocking 4.0 / 4.0 |
+| :--- | :---: | :---: | :---: | :--- |
+| **Impact** | **30%** | 1st | ~3.1 / 4 | No campaign ROI KPI strip; `auditCostUsd` & `latencyMs` hidden in UI; Organic Leads not yet built |
+| **Functionality** | **25%** | 2nd | ~3.2 / 4 | Full 3-service E2E rehearsal not yet run; 5 open API/UI wiring gaps |
+| **Originality** | **20%** | — | ~3.4 / 4 | Need live PASS + FAIL proof back-to-back, Camera test live-clip rehearsal, and 9:16 logo-crop contrast |
+| **Applicability** | **15%** | — | ~2.8 / 4 | Legal hygiene (`yt-dlp` default, lingering trademarks), pricing tiers still TBD, Q&A prep |
+| **Presentation** *(+ Art. 5.2/5.5)* | **10%** | — | ~1.5 / 4 | No slides, no timed 4:00 script, no backup demo video, root `README.md` outdated & missing Art. 5.2 disclosure |
 
 ---
 
-## 4. Remaining Gaps to 4.0 / 4.0 (Before Sunday 07:00 AM Freeze & 10:00 AM Cutoff)
+## 3. Detailed Gaps & Mitigations by Criterion
 
-> [2026-12-12 20:40] [@davidtripon3@gmail.com] Exact remaining work, ordered by highest score leverage.
+> [2026-12-12 15:56] [@davidtripon3@gmail.com] Exact file-level gaps and high-leverage fixes.
 
-### A. Presentation & Mandatory Submission Deliverables (10% + Art. 5.2 / 5.5 Hard Gate) — **Highest Priority**
-1. **Update Root `README.md` + Add Mandatory Art. 5.2 Disclosure:**
-   - Currently still marks `AI worker` and `Web app` as *"In progress"* (lines 27–28).
-   - **Missing mandatory Art. 5.2 section:** Must explicitly list all libraries, open-source components, datasets/synthetic media, and AI tools used (Next.js, React, Phosphor Icons, `@ybouane/liquidglass`, FastAPI, Pydantic, SQLite, FFmpeg, MediaPipe/YAMNet, Gemini API, Deepgram Nova-3, owned `VOLT`/`Sunwave 2026` media, and AI coding assistants).
-2. **Build 4–5 Pitch Slides:**
-   - Slide 1: Problem & HYPEUP one-liner (tailored to festivals/labels/sponsors).
-   - Slide 2: Architecture & Live Demo cue (Hybrid deterministic + YAMNet + Deepgram Nova-3 + Gemini Watch/Vision + atomic held-funds ledger).
-   - Slide 3: Measured Unit Economics & Pricing (`$0.01/audit`, `$0.008/clips`, `160ms` hook, `$5.27/90-min show`; **Starter Free + 10% verified fee** / **Festival Pro €299/event + 10% fee**).
-   - Slide 4: Production & Legal Path (Zero scraping → Official OAuth + native posting + Stripe Connect/Mangopay + upstream RTMP stage ingest + music rights clearance + GDPR Art. 22).
-3. **Record Backup Demo Video (Art. 5.5 Required Deliverable):**
-   - Clean 2.5–3 min end-to-end screen recording (VOLT PASS + FAIL + `NEEDS_REVIEW` + dynamic 9:16 clips + hook edit + blind offer top-up + Organic Discovery preview).
-4. **Rehearse the 4:00 Pitch + 3:00 Q&A 3× With a Stopwatch:**
-   - Incorporate every piece of feedback collected from tonight's intermediate evaluation (`20:00–22:00`).
+### A. Impact (30% — 1st Tiebreaker)
+1. **No Campaign ROI / Impact Hero Strip (`apps/web/components/brand-event.tsx`):**
+   - Currently shows only the held-funds bar (`€X held`).
+   - **Fix:** Add a compact 4-card KPI strip on the Brand Event page: **Total EMV Generated**, **Total Verified Views**, **EMV / Spend ROI Multiple**, and **€ Protected (Blocked Non-Compliant Videos)**.
+2. **Measured AI Cost & Speed Hidden (`apps/web/components/scorecard.tsx`):**
+   - `services/ai-worker` already computes and returns `auditCostUsd` (`~$0.01`) and `latencyMs` (`~7.5s`), but `scorecard.tsx` never renders them.
+   - **Fix:** Display *"Checked in 7.4s · $0.009"* on the scorecard header to prove instant ROI vs. manual agency review.
+3. **Organic Leads Not Implemented (`GET /campaigns/{id}/organic-leads`):**
+   - Defined in `contracts/` and `contracts/api.md`, but absent from `apps/api` and `apps/web`.
+   - **Fix:** Add a lightweight seeded/cached **Organic Leads** tab on Brand Event (3–4 pre-qualified leads with `estimatedMissedEur`, stage-1 checks `PASSED` / visual checks `SKIPPED`, and a 1-click **"Send offer"** button wired to `OfferDialog`).
 
-### B. Impact (30% — 1st Tiebreaker)
-1. **Add Campaign ROI Hero KPI Strip (`apps/web/components/brand-event.tsx`):**
-   - Right next to `HeldFunds`, show 3–4 headline numbers: **Total EMV Generated**, **Verified Views**, **EMV / Spend Multiple**, and **€ Protected (Blocked Non-Compliant Videos)**.
-2. **Display Real `latencyMs` & `auditCostUsd` on Scorecard (`apps/web/components/scorecard.tsx`):**
-   - Both fields are already returned by `services/ai-worker` — render a crisp pill (e.g., `Checked in 7.4s · $0.009`) on the scorecard to prove real live AI and unit economics on screen.
-3. **Connect Organic Discovery Preview (`/brand/discovery`) into the Pitch:**
-   - Clearly present it as **2-Stage Organic Lead Discovery (Pro)** (pre-qualify legally on public metadata/EMV → invite creator → full video audit only after opt-in).
+### B. Functionality (25% — 2nd Tiebreaker)
+1. **No Full 3-Service E2E Rehearsal Yet:**
+   - **Fix:** Run `scripts/dev.sh --reset` with `NEXT_PUBLIC_USE_MOCK=false` and test the entire loop end-to-end **twice**: once online (`MOCK_AI=false`) and once offline with Wi-Fi off (`MOCK_AI=true`).
+2. **`NEEDS_REVIEW` Approve / Reject Buttons Unwired (`apps/web/components/scorecard.tsx`):**
+   - `apps/api` already implements `POST /submissions/{id}/review`, but `apps/web` does not call it yet (also noted in `apps/web/INTEGRATION.md`).
+   - **Fix:** Add **Approve & Pay** / **Reject** buttons for `BRAND` viewers when `submission.status === "NEEDS_REVIEW"` (also proves GDPR Art. 22 human override live).
+3. **Missing `GET /influencers/me/submissions` Route (`apps/api`):**
+   - Flagged in `STATUS.md`: "My videos" currently relies on browser `localStorage` and misses videos sent from another tab/device.
+   - **Fix:** Add `GET /influencers/me/submissions` in `apps/api` and wire `MyVideos` in `apps/web/components/influencer.tsx`.
+4. **No Live Spoken-Romanian (`TRANSCRIPT_TARGETED`) Audit Tested Yet:**
+   - Flagged in `STATUS.md`: live AI tests so far mostly hit `MUSIC_ONLY_FALLBACK`.
+   - **Fix:** Record **two 15-second Romanian clips** at the venue — **1 PASS** (owned VOLT logo + required phrase + `#ad`) and **1 FAIL** (fictional competitor `ZAP` or missing disclosure) — and verify live Deepgram + Gemini results on both.
+5. **Empty Frames Dilute Bounding-Box Evidence (`apps/web/components/scorecard.tsx`):**
+   - `MUSIC_ONLY_FALLBACK` returns 9–10 frames, several with no detections.
+   - **Fix:** Sort `auditedFrames` so frames with `detections.length > 0` render first (making green/red `box2d` overlays immediately visible).
+6. **Uncommitted Working-Tree Changes & `minLogoAreaPct` Default:**
+   - Commit/sync the 5 modified files in `apps/api/` + `contracts/`.
+   - Lower default `minLogoAreaPct` from `2.0%` to `0.5%` (real festival logos averaged `0.23%` in worker tests).
 
-### C. Functionality (25% — 2nd Tiebreaker)
-1. **Add `GET /influencers/me/submissions` (`apps/api` → `apps/web/components/influencer.tsx`):**
-   - Removes browser `localStorage` dependency in "My videos" so submissions work cleanly across tabs/browsers (`STATUS.md` line 32).
-2. **Lower Default `minLogoAreaPct` from `2.0%` to `0.5%`:**
-   - Still `2.0%` in `contracts/schemas.py`, `contracts/fixtures/campaigns.json`, and `apps/web/lib/mock-seed.ts` — real festival logos averaged `0.23%` in live worker runs, so `2.0%` risks false rejections on real footage.
-3. **Optional UI Wiring (`Delete event` button):** `DELETE /campaigns/{id}` is implemented in `apps/api` (`STATUS.md` line 22); wire if time allows.
-4. **Full 3-Service Final Rehearsal (Online + Offline):**
-   - Verify `scripts/dev.sh --reset` with 2 owned 15s spoken Romanian clips (`VOLT` PASS + competitor/no-disclosure FAIL) on `MOCK_AI=false` **and** with Wi-Fi off (`MOCK_AI=true`).
+### C. Originality (20%)
+1. **Demo Both FAIL and PASS Back-to-Back:**
+   - Showing a **REJECTED** clip (red competitor bounding box → **€0 released**) right before a **VERIFIED** clip (green box → **€90 released + €10 fee**) proves live AI enforcement to technical judges.
+2. **Rehearse the Already-Built `Camera test` Live Clipping (`apps/web/components/live.tsx`):**
+   - Local camera + mic + Romanian Deepgram phrase detection already works without TikTok `yt-dlp`, giving a live "wow" moment with zero ToS or Wi-Fi risk.
+3. **Show the `LOGO_AWARE_CROP` Contrast:**
+   - Include a 5-second visual comparison on a slide or in the demo (*standard center crop loses the sponsor logo; HYPEUP's logo-aware 9:16 crop preserves and re-verifies it on export*).
 
-### D. Applicability (15%) & Legal Hygiene
+### D. Applicability (15%) & Compliance Hygiene
 *(Full details in [legal-gaps-and-proposed-fixes.md](legal-gaps-and-proposed-fixes.md).)*
-1. **Default `LivePanel` (`apps/web/components/live.tsx:16`) to `CAMERA` instead of `TIKTOK` (`yt-dlp`):**
-   - Ensures zero ToS-violating TikTok Live scraping is shown on stage (Art. 8.2).
-2. **Purge Lingering Third-Party Trademarks From Fixtures:**
-   - Replace `Red Bull`, `Monster`, and `Beach, Please!` in `contracts/mock-audit.json`, `contracts/fixtures/campaigns.json`, and `contracts/fixtures/example-scorecards.json` with owned `VOLT` / `ZAP` / `FIZZ`.
-3. **Lock Pricing Numbers in Docs & Slides:** Replace remaining "to be defined" notes in `contracts/api.md` / slides with concrete Starter & Festival Pro tiers.
+1. **Default `LivePanel` (`apps/web/components/live.tsx`) to `CAMERA` instead of `TIKTOK` (`yt-dlp`)** so no ToS-violating scraping is demoed on stage (Art. 8.2).
+2. **Clean remaining third-party trademarks:** Replace `Red Bull`, `Monster`, and `Beach, Please!` in `contracts/mock-audit.json`, `contracts/fixtures/campaigns.json`, and `contracts/fixtures/example-scorecards.json` with owned `VOLT` / `ZAP` / `FIZZ`.
+3. **Lock concrete pricing tiers (remove "TBD"):** Define explicit slide numbers — e.g., **Starter (Free + 10% fee on verified payouts)** and **Festival / Pro (€299/event + 10% fee)** alongside measured AI unit costs (`~$0.01/audit`, `~$0.005/clip batch`).
+4. **Rehearse 3-Minute Q&A Armor:** Crisp 1-sentence answers ready for Stripe Connect / Mangopay (≤60-day held funds), official OAuth + 3 creator posting modes (native always supported), 2-stage Organic Leads → Spark Ads, music sync rights attestation, and GDPR Art. 22 human override.
+
+### E. Presentation (10%) & Mandatory Submission Deliverables (Art. 5.2, 5.5, 5.6)
+1. **Update Root `README.md` + Add Mandatory Art. 5.2 Disclosure:**
+   - Update service status table (`AI worker` and `Web app` are still marked *"In progress"*).
+   - Add the mandatory **Art. 5.2** section listing every library, open-source component, dataset/synthetic media, and AI tool used (Next.js, React, Phosphor Icons, `@ybouane/liquidglass`, FastAPI, Pydantic, SQLite, FFmpeg, Gemini API, Deepgram Nova-3, owned `VOLT`/`Sunwave` media, and AI coding assistants).
+2. **Create 4–5 Pitch Slides:** Problem (tailored to festivals/brands), Architecture & Live Demo cue, Measured Unit Economics + Pricing, Production Legal & Scale Roadmap.
+3. **Choreograph & Time the Strict 4:00 Stage Script (Art. 5.6 = 4 min pitch + 3 min Q&A):**
+   - Pre-open Brand & Influencer tabs side-by-side (`sessionStorage` already supports dual sessions) on a pre-seeded campaign — zero time wasted typing forms or switching accounts.
+4. **Record Backup Demo Video & Submit Before Sunday 10:00 AM Sharp (Art. 5.5):**
+   - Hard feature freeze at **07:00 AM Sunday**; record backup video & finalize slides/README by **08:30 AM**; rehearse 4:00 pitch 3× by **09:15 AM**; submit repo (verify read access), prototype, slides, and video by **09:30 AM**.
 
 ---
 
-## 5. Overnight & Sunday Morning Countdown
+## 4. Prioritized Execution Checklist
 
-> [2026-12-12 20:40] [@davidtripon3@gmail.com] Hard submission deadline per Art. 5.5 is **Sunday 10:00 AM sharp**.
+> [2026-12-12 15:56] [@davidtripon3@gmail.com] Split into tonight's Top-11 selection gate (19:00 freeze) and tomorrow's final polish (07:00 freeze).
 
-- [ ] **Tonight right after Draft Demo (20 min triage):** Sort evaluator feedback into *fix overnight* vs. *answer in pitch*; pick at most 3 high-impact fixes per lane.
-- [ ] **Overnight / Sunday before 07:00 AM freeze:**
-  - [ ] Add `GET /influencers/me/submissions` + lower `minLogoAreaPct` default to `0.5%`.
-  - [ ] Add Campaign ROI KPI strip (`brand-event.tsx`) + show `latencyMs`/`auditCostUsd` (`scorecard.tsx`) + default `LivePanel` to `CAMERA`.
-  - [ ] Clean `Red Bull` / `Monster` / `Beach, Please!` from fixtures & update root `README.md` with accurate statuses + mandatory **Art. 5.2** disclosure.
-- [ ] **07:00 AM:** Hard feature freeze (bug fixes only).
-- [ ] **07:00 – 08:30 AM:** Build 4–5 pitch slides + record clean backup demo video + verify full online & offline runs.
-- [ ] **08:30 – 09:15 AM:** Rehearse 4:00 timed pitch + 3:00 Q&A three times.
-- [ ] **09:30 AM (30-min buffer before 10:00 AM Art. 5.5 cutoff):** Submit repo link (verify public/jury read access), prototype, slides, and backup video demo.
+### Phase 1 — Before 19:00 Tonight (Win Intermediate Selection — Art. 5.6)
+- [ ] Commit/sync the 5 modified `apps/api/` + `contracts/` files, add `GET /influencers/me/submissions`, and lower default `minLogoAreaPct` to `0.5%`.
+- [ ] Wire `NEEDS_REVIEW` Approve/Reject buttons, sort detected frames first, display `latencyMs` + `auditCostUsd` on `scorecard.tsx`, and default `LivePanel` to `CAMERA`.
+- [ ] Record 2 owned 15s Romanian clips (VOLT PASS + ZAP FAIL) and run full 3-service E2E rehearsal via `scripts/dev.sh --reset` both online (`MOCK_AI=false`) and offline (`MOCK_AI=true`).
+
+### Phase 2 — Tonight Post-Draft / Tomorrow Before 07:00 Freeze (Push to 4.0 / 4.0)
+- [ ] Add Campaign ROI KPI strip + lightweight cached **Organic Leads** tab on Brand Event (`brand-event.tsx`).
+- [ ] Clean lingering `Red Bull` / `Monster` / `Beach, Please!` strings from `mock-audit.json` and fixtures.
+- [ ] Update root `README.md` with accurate statuses and mandatory **Art. 5.2** AI/OSS disclosure.
+- [ ] Build 4–5 pitch slides, record backup video demo, rehearse 4:00 pitch + 3:00 Q&A 3 times, and submit by **09:30 AM Sunday** (30-min buffer ahead of the **10:00 AM** cutoff).
